@@ -3,12 +3,15 @@
  */
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "battery_database.h"
 #include "cJSON.h"
+#include "ebc_config.h"
 #include "ebc_link.h"
 #include "ebc_model.h"
 #include "esp_http_server.h"
@@ -38,6 +41,10 @@ extern const unsigned char tester_html_start[] asm("_binary_tester_html_start");
 extern const unsigned char tester_html_end[] asm("_binary_tester_html_end");
 extern const unsigned char tester_js_start[] asm("_binary_tester_js_start");
 extern const unsigned char tester_js_end[] asm("_binary_tester_js_end");
+extern const unsigned char bridge_html_start[] asm("_binary_bridge_html_start");
+extern const unsigned char bridge_html_end[] asm("_binary_bridge_html_end");
+extern const unsigned char bridge_js_start[] asm("_binary_bridge_js_start");
+extern const unsigned char bridge_js_end[] asm("_binary_bridge_js_end");
 
 namespace test_control {
 namespace {
@@ -192,6 +199,8 @@ esp_err_t status_handler(httpd_req_t *req)
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "controlsBusy", controls_busy());
+    cJSON_AddBoolToObject(root, "bridgeEnabled", settings.bridge_enabled);
+    cJSON_AddBoolToObject(root, "bridgeActive", settings.bridge_active);
     cJSON *ebc = cJSON_AddObjectToObject(root, "link");
     cJSON_AddBoolToObject(ebc, "connected", link.connected);
     cJSON_AddBoolToObject(ebc, "hasFrame", link.has_frame);
@@ -218,7 +227,9 @@ esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddStringToObject(ebc, "modelName", limits.name);
     cJSON_AddBoolToObject(ebc, "modelKnown", limits.known);
     std::string connection_error;
-    if (link.model_mismatch) {
+    if (settings.bridge_active) {
+        connection_error = "The PC dongle controls the tester in bridge mode.";
+    } else if (link.model_mismatch) {
         char ident[16];
         snprintf(ident, sizeof(ident), " (ident 0x%02X)", link.model);
         connection_error = "Tester mismatch: selected " + std::string(limits.name) + ", received " +
@@ -307,6 +318,123 @@ esp_err_t model_handler(httpd_req_t *req)
         return send_text(req, "400 Bad Request", "Invalid tester model.");
     }
     return send_result(req, set_model(static_cast<uint8_t>(model)), "Tester model saved and applied.");
+}
+
+esp_err_t bridge_handler(httpd_req_t *req)
+{
+    if (!web_interface_authorize_settings_request(req)) return ESP_OK;
+    cJSON *root = read_json(req);
+    if (!root) return ESP_OK;
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "enabled");
+    const bool valid = cJSON_IsBool(item);
+    const bool enabled = cJSON_IsTrue(item);
+    cJSON_Delete(root);
+    if (!valid) return send_text(req, "400 Bad Request", "Expected a boolean bridge setting.");
+    return send_result(req, set_bridge(enabled), "Dongle bridge setting saved for the next restart.");
+}
+
+void add_uart(cJSON *parent, const char *name, const ebc_uart_config_t &uart)
+{
+    cJSON *item = cJSON_AddObjectToObject(parent, name);
+    cJSON_AddNumberToObject(item, "baud", uart.baud);
+    cJSON_AddNumberToObject(item, "tx", uart.tx_gpio);
+    cJSON_AddNumberToObject(item, "rx", uart.rx_gpio);
+}
+
+esp_err_t bridge_log_handler(httpd_req_t *req)
+{
+    if (!web_interface_authorize_request(req, false)) return ESP_OK;
+    constexpr size_t MAX_ENTRIES = 48;
+    uint32_t since = 0;
+    char query[32];
+    char value[12];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "since", value, sizeof(value)) == ESP_OK) {
+        char *end = nullptr;
+        const unsigned long parsed = std::strtoul(value, &end, 10);
+        if (end == value || *end != '\0' || parsed > UINT32_MAX) {
+            return send_text(req, "400 Bad Request", "Invalid log position.");
+        }
+        since = static_cast<uint32_t>(parsed);
+    }
+    std::vector<ebc_bridge_log_entry_t> entries(MAX_ENTRIES);
+    ebc_bridge_stats_t stats;
+    const size_t count = ebc_link_bridge_read(since, entries.data(), entries.size(), &stats);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "active", stats.active);
+    cJSON_AddNumberToObject(root, "oldestSeq", stats.oldest_seq);
+    cJSON_AddNumberToObject(root, "nextSeq", stats.next_seq);
+    cJSON_AddNumberToObject(root, "nowUs", static_cast<double>(stats.now_us));
+    cJSON_AddBoolToObject(root, "more", count == MAX_ENTRIES);
+    cJSON *levels = cJSON_AddArrayToObject(root, "rxLevel");
+    for (const int8_t level : stats.rx_level) cJSON_AddItemToArray(levels, cJSON_CreateNumber(level));
+    if (const ebc_config_t *cfg = ebc_config_get()) {
+        cJSON *uarts = cJSON_AddObjectToObject(root, "uart");
+        add_uart(uarts, "tester", cfg->tester.tester_uart);
+        add_uart(uarts, "dongle", cfg->tester.dongle_uart);
+    }
+    cJSON *counters = cJSON_AddArrayToObject(root, "counters");
+    for (const ebc_bridge_counters_t &c : stats.counters) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "bytes", c.bytes);
+        cJSON_AddNumberToObject(item, "writeErrors", c.write_errors);
+        cJSON_AddNumberToObject(item, "parityErrors", c.parity_errors);
+        cJSON_AddNumberToObject(item, "frameErrors", c.frame_errors);
+        cJSON_AddNumberToObject(item, "overflows", c.overflows);
+        cJSON_AddNumberToObject(item, "breaks", c.breaks);
+        cJSON_AddItemToArray(counters, item);
+    }
+    cJSON *list = cJSON_AddArrayToObject(root, "entries");
+    for (size_t i = 0; i < count; ++i) {
+        const ebc_bridge_log_entry_t &entry = entries[i];
+        char hex[EBC_BRIDGE_LOG_DATA_MAX * 2 + 1];
+        for (uint8_t b = 0; b < entry.length; ++b) {
+            snprintf(hex + b * 2, 3, "%02X", entry.data[b]);
+        }
+        hex[entry.length * 2] = '\0';
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "seq", entry.seq);
+        cJSON_AddNumberToObject(item, "us", static_cast<double>(entry.time_us));
+        cJSON_AddNumberToObject(item, "dir", entry.direction);
+        cJSON_AddNumberToObject(item, "flags", entry.flags);
+        cJSON_AddStringToObject(item, "hex", hex);
+        cJSON_AddItemToArray(list, item);
+    }
+    return send_json(req, root);
+}
+
+bool bridge_tab_visible()
+{
+    return ebc_link_bridge_active();
+}
+
+esp_err_t bridge_test_handler(httpd_req_t *req)
+{
+    if (!web_interface_authorize_request(req, true)) return ESP_OK;
+    cJSON *root = read_json(req);
+    if (!root) return ESP_OK;
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "action");
+    const std::string action = cJSON_IsString(item) ? item->valuestring : "";
+    cJSON_Delete(root);
+    ebc_bridge_test_t test;
+    const char *success;
+    if (action == "connect") {
+        test = EBC_BRIDGE_TEST_CONNECT;
+        success = "Connect command sent to the tester.";
+    } else if (action == "disconnect") {
+        test = EBC_BRIDGE_TEST_DISCONNECT;
+        success = "Disconnect command sent to the tester.";
+    } else if (action == "dongle") {
+        test = EBC_BRIDGE_TEST_DONGLE_TEXT;
+        success = "Test line sent to the PC dongle.";
+    } else {
+        return send_text(req, "400 Bad Request", "Unknown bridge test.");
+    }
+    const esp_err_t err = ebc_link_bridge_send_test(test);
+    if (err == ESP_ERR_INVALID_STATE) return send_text(req, "409 Conflict", "The bridge is not active.");
+    if (err != ESP_OK) return send_text(req, "500 Internal Server Error", "Could not send the test bytes.");
+    return send_text(req, "200 OK", success);
 }
 
 esp_err_t command_handler(httpd_req_t *req)
@@ -702,10 +830,15 @@ const httpd_uri_t auto_routes[] = {
     {.uri = "/api/tester/plan/action", .method = HTTP_POST, .handler = plan_action_handler, .user_ctx = nullptr},
 };
 const httpd_uri_t tester_routes[] = {
+    {.uri = "/api/tester/bridge", .method = HTTP_POST, .handler = bridge_handler, .user_ctx = nullptr},
     {.uri = "/api/tester/model", .method = HTTP_POST, .handler = model_handler, .user_ctx = nullptr},
 };
+const httpd_uri_t bridge_routes[] = {
+    {.uri = "/api/tester/bridge/log", .method = HTTP_GET, .handler = bridge_log_handler, .user_ctx = nullptr},
+    {.uri = "/api/tester/bridge/test", .method = HTTP_POST, .handler = bridge_test_handler, .user_ctx = nullptr},
+};
 
-web_interface_extension_t extensions[5] = {};
+web_interface_extension_t extensions[6] = {};
 
 } // namespace
 
@@ -729,6 +862,10 @@ esp_err_t register_web_extensions()
                      static_cast<size_t>(tester_html_end - tester_html_start), tester_js_start,
                      static_cast<size_t>(tester_js_end - tester_js_start), tester_routes,
                      sizeof(tester_routes) / sizeof(tester_routes[0]), "settings", nullptr};
+    extensions[5] = {"bridge", "Bridge log", bridge_html_start,
+                     static_cast<size_t>(bridge_html_end - bridge_html_start), bridge_js_start,
+                     static_cast<size_t>(bridge_js_end - bridge_js_start), bridge_routes,
+                     sizeof(bridge_routes) / sizeof(bridge_routes[0]), "tab", bridge_tab_visible};
     for (const web_interface_extension_t &extension : extensions) {
         const esp_err_t err = web_interface_register_extension(&extension);
         if (err != ESP_OK) {

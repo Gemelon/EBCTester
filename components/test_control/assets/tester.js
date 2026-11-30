@@ -5,7 +5,7 @@
 
 (() => {
   const $ = id => document.getElementById(id);
-  let loaded = false;
+  const loaded = { model: false, bridge: false };
   let submitting = false;
   let latestStatus = null;
 
@@ -18,13 +18,19 @@
     const busy = submitting || !latestStatus || latestStatus.controlsBusy || latestStatus.recorder?.active;
     $("tester-model").disabled = Boolean(busy);
     $("tester-model-save").disabled = Boolean(busy);
+    $("tester-bridge").disabled = Boolean(busy);
+    $("tester-bridge-save").disabled = Boolean(busy);
   }
 
   function render(status) {
     latestStatus = status;
-    if (!loaded) {
+    if (!loaded.model) {
       $("tester-model").value = status.link?.hasModel ? String(status.link.model) : "";
-      loaded = true;
+      loaded.model = true;
+    }
+    if (!loaded.bridge) {
+      $("tester-bridge").checked = Boolean(status.bridgeEnabled);
+      loaded.bridge = true;
     }
     const error = status.link?.error || "";
     $("tester-model-error").textContent = I18n.message(error);
@@ -45,9 +51,8 @@
     }
   }
 
-  $("tester-model-form").addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submitting || !latestStatus || $("tester-model-save").disabled) return;
+  async function save(section, payload) {
+    if (submitting || !latestStatus || $(`tester-${section}-save`).disabled) return;
     submitting = true;
     updateControls();
     try {
@@ -55,15 +60,15 @@
       if (headers === null) return;
       const statusResponse = await fetch("/api/status", { cache: "no-store", credentials: "same-origin" });
       if (!statusResponse.ok) throw new Error(`Status HTTP ${statusResponse.status}`);
-      const response = await fetch("/api/tester/model", {
+      const response = await fetch(`/api/tester/${section}`, {
         method: "POST", credentials: "same-origin",
         headers: { ...headers, "Content-Type": "application/json",
           "X-CSRF-Token": (await statusResponse.json()).csrfToken || "" },
-        body: JSON.stringify({ model: Number($("tester-model").value) }),
+        body: JSON.stringify(payload),
       });
       const text = await response.text();
       if (!response.ok) throw new Error(text || `HTTP ${response.status}`);
-      loaded = false;
+      loaded[section] = false;
       showMessage(text, "success");
       await refresh();
     } catch (error) {
@@ -72,6 +77,14 @@
       submitting = false;
       updateControls();
     }
+  }
+  $("tester-model-form").addEventListener("submit", event => {
+    event.preventDefault();
+    return save("model", { model: Number($("tester-model").value) });
+  });
+  $("tester-bridge-form").addEventListener("submit", event => {
+    event.preventDefault();
+    return save("bridge", { enabled: $("tester-bridge").checked });
   });
   document.addEventListener("tester-status", event => render(event.detail));
   document.addEventListener("tester-status-error", () => {

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EBCTester – Hackster article v2.0.7</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1b1b1b; }
+  .hint { background: #fff4d6; border: 1px solid #e6c766; padding: .8rem 1rem; border-radius: 6px; font-size: .95rem; }
+  .hint button { margin-top: .5rem; padding: .4rem .9rem; cursor: pointer; }
+  code { background: #f1f1f1; padding: 0 .25em; border-radius: 3px; }
+  pre { background: #f1f1f1; padding: .7rem; border-radius: 4px; overflow-x: auto; }
+  .todo { background: #ffe7e7; }
+</style>
+</head>
+<body>
+
+<div class="hint">
+  <strong>How to use:</strong> click the button (or select everything below the line), copy, and paste into the Hackster editor. This yellow box is not copied by the button.<br>
+  <button id="copy">Copy article (formatted)</button> <span id="msg"></span>
+</div>
+<hr>
+
+<div id="article">
+
+<h2>Intro</h2>
+<p>EBCTester lets a ZKE EBC battery tester (EBC-A20, EBC-A40L or EBC-A50L) run long charge and discharge tests without a PC. A small ESP32-S3 board plugs into the tester's serial port, runs the test plan on its own and records every measurement on a microSD card. You control it from any browser, on your phone, tablet or PC.</p>
+<p>The manufacturer's Windows software needs a PC connected for the whole test, often for days. With EBCTester you can close the browser at any time. The test keeps running and keeps recording.</p>
+<p>This page shows the prototype board: an ESP32-S3 DevKit, a microSD breakout and a level shifter on a piece of perfboard. You can build it in an afternoon from common modules. Since version 2.0, the firmware has <strong>Maker Mode</strong>: you enter your own pin assignment in the browser, so you can wire the board your way without compiling anything. A <a href="https://gemelon.github.io/EBCTester/">web flasher</a> installs the firmware straight from the browser, so you do not need any tools on your PC either.</p>
+
+<h2>Project status</h2>
+<p><strong>Firmware v2.0.7</strong> is the current release. The 2.0 firmware has been running on the prototype shown here for several days without problems, and it is ready for makers to try. If you build one, your feedback and bug reports help me most right now.</p>
+<p>A dedicated EBCTester PCB has also been manufactured and is on its way to me. Once it has passed its tests, it will be an option for anyone who prefers a ready-made board. The firmware recognises it automatically. This page, however, is about building your own.</p>
+
+<h2>Building the prototype board</h2>
+<p>The prototype has only four main parts, soldered on perfboard and joined with short wires. There is no measuring circuit on the board, because all the power and measuring electronics are inside the ZKE tester.</p>
+<ul>
+  <li><strong>ESP32-S3 DevKit, N16R8</strong> (16 MB flash, 8 MB PSRAM): runs the firmware, Wi-Fi and the web server. 16 MB flash is required, because the partition table does not fit smaller boards.</li>
+  <li><strong>microSD breakout</strong> (SDIO or SPI): stores all measurements in an SQLite database. It needs 10 kΩ pull-ups to 3.3 V on CMD and D0–D3; many breakouts have them on board. Keep the wires to the ESP32 short.</li>
+  <li><strong>Bidirectional level shifter 3.3 V ↔ 5 V</strong> (TXS0104E/TXS0108E type): connects the 3.3 V ESP32 to the 5 V TTL port of the tester. This is required, because the ESP32 pins are not 5 V tolerant.</li>
+  <li><strong>JST XH connector, 6-pin, 2.5 mm</strong>: for the cable to the tester. It has the same pinout as the PCB, so the cable fits both.</li>
+  <li><em>Optional:</em> <strong>WS2812 RGB LED</strong> as status indicator. The DevKit already has one on GPIO 48.</li>
+</ul>
+
+<p><strong>Wiring.</strong> You choose the pins yourself and enter them in Maker Mode after flashing. My prototype uses the layout below. You can copy it or use any other free pins.</p>
+<ul>
+  <li><strong>Tester UART TX → GPIO 17:</strong> through the level shifter (3.3 V side → 5 V side) to tester RX</li>
+  <li><strong>Tester UART RX → GPIO 18:</strong> through the level shifter from tester TX</li>
+  <li><strong>Dongle UART TX / RX → GPIO 8 / 9:</strong> reserved for a future PC bridge. Leave unconnected, but keep the pins free.</li>
+  <li><strong>SD CLK / CMD → GPIO 14 / 15:</strong> microSD breakout</li>
+  <li><strong>SD D0 / D1 / D2 / D3 → GPIO 2 / 4 / 5 / 6:</strong> microSD breakout</li>
+  <li><strong>SD card detect → GPIO 7:</strong> high when a card is inserted. Optional, enter −1 if not used.</li>
+  <li><strong>Status LED → GPIO 48:</strong> WS2812 on the DevKit (some boards use 38)</li>
+  <li><strong>GPIO 47:</strong> leave open or connect to GND. This selects Maker Mode at the first start.</li>
+</ul>
+<p>SPI mode also works if your breakout only supports SPI (MISO, MOSI, CS, CLK). Optional extras such as a DS3231 real-time clock on I²C can go on any free pins.</p>
+<p>The level shifter's low side (VCCA) goes to 3.3 V and its high side (VCCB) to 5 V. Connect GND of the ESP32, the level shifter and the tester together.</p>
+<p><strong>Pins to avoid:</strong> GPIO 19/20 (USB), 26–37 (flash and PSRAM), 43/44 (serial console), and the strapping pins 0, 3, 45 and 46.</p>
+<p class="todo"><em>[Thomas: please check that the GPIO table matches your prototype. Add a close-up photo of the wiring here.]</em></p>
+
+<h2>Connecting to the ZKE EBC-A20</h2>
+<p>The board talks to the tester over its 5 V TTL serial port at <strong>9600 baud, 8O1</strong>. TX of the ESP32 goes to RX of the tester, and RX to TX. The cable uses the same 6-pin JST XH pinout as the PCB:</p>
+<ul>
+  <li><strong>Pin 1 – GND:</strong> ground</li>
+  <li><strong>Pin 2 – VIN 19 V:</strong> supply from the EBC-A20 power adapter. Used only by the PCB. Leave it unconnected on the prototype.</li>
+  <li><strong>Pin 3 – UART1 TX (5 V):</strong> EBCTester → tester RX</li>
+  <li><strong>Pin 4 – UART1 RX (5 V):</strong> tester TX → EBCTester</li>
+  <li><strong>Pin 5 – UART2 TX (5 V):</strong> reserved for the PC bridge</li>
+  <li><strong>Pin 6 – UART2 RX (5 V):</strong> reserved for the PC bridge</li>
+</ul>
+<p><strong>Power.</strong> The prototype runs from the USB-C port of the DevKit, with any 5 V USB supply. The PCB can later take its power directly from the tester's 19 V adapter.</p>
+<p><strong>To connect it:</strong></p>
+<ol>
+  <li>Switch off the tester.</li>
+  <li>Plug the cable into the tester's serial port. <em class="todo">[Thomas: name the port and its pin order on the tester, and add a photo of the cable end.]</em></li>
+  <li>Plug the other end into the 6-pin connector of the board.</li>
+  <li>Power the board over USB-C, then switch on the tester.</li>
+</ol>
+
+<h2>Flashing the firmware and first start</h2>
+<p>You do not need to compile anything. The easiest way is the <strong>web flasher</strong>. It installs the latest release straight from the browser, with no ESP-IDF, Python or command line.</p>
+<ol>
+  <li>Open <a href="https://gemelon.github.io/EBCTester/">https://gemelon.github.io/EBCTester/</a> in <strong>Google Chrome or Microsoft Edge</strong> on a desktop computer (Windows, macOS or Linux). Other browsers do not support the serial port.</li>
+  <li>Connect the DevKit with a USB <strong>data</strong> cable. A charge-only cable does not work.</li>
+  <li>Choose the <strong>Maker</strong> build, click <strong>Connect &amp; install</strong> and select the board's port. On a new board, tick <strong>Erase device</strong> for a clean installation. Flashing takes one to two minutes, and the board restarts by itself.</li>
+</ol>
+<p>If no port appears or flashing does not start, try another cable or USB port and close any serial monitor. You can also hold <strong>BOOT</strong> while you plug in the USB cable, release it and click <strong>Connect &amp; install</strong> again.</p>
+<p><strong>Alternative without the web flasher:</strong> each <a href="https://github.com/Gemelon/EBCTester/releases">GitHub release</a> also contains one file with bootloader, partition table and application. Download <code>EBCTester-2.0.7-full-install.bin</code> from the latest release and flash it at address <code>0x0</code>, for example with Espressif's esptool:</p>
+<pre><code>esptool.py --chip esp32s3 --port COM5 write_flash 0x0 EBCTester-2.0.7-full-install.bin</code></pre>
+<p>If the board is not recognised, hold BOOT, press and release RESET, then release BOOT.</p>
+
+<p><strong>First start:</strong></p>
+<ol>
+  <li>Insert a microSD card formatted as <strong>FAT32</strong> (exFAT is not supported, 4–32 GB is ideal).</li>
+  <li>After the restart, the board opens its own Wi-Fi network <code>BatteryTester-XXXXXX</code>. The access point password is <code>ebctester</code>.</li>
+  <li>Connect to that network, open <code>http://192.168.4.1</code> and log in as <code>admin</code> with the password <code>ebctester</code>.</li>
+  <li>The <strong>Maker Settings</strong> tab opens first. Enter the GPIO numbers of your wiring (tester UART, dongle UART, SD bus, LED) and <code>-1</code> for anything not connected.</li>
+  <li>Set your own access point and login passwords. The default passwords are the same on every device.</li>
+  <li>Tick <strong>Configuration active</strong> and click <strong>Save and restart</strong>. The firmware checks your pins first and rejects reserved or duplicate pins.</li>
+  <li>After the restart, the full interface with the battery tester section is available.</li>
+  <li><em>Optional:</em> connect the board to your home Wi-Fi under <strong>Administration → Settings</strong>.</li>
+</ol>
+<p>Until you activate the configuration, the board drives no pins at all, so a wrong setting cannot damage your wiring. Later updates install over Wi-Fi, always only after you confirm them. You can also update with the web flasher: leave <strong>Erase device</strong> unticked, and your settings are kept.</p>
+<p>If you want to build the firmware yourself, the <a href="https://github.com/Gemelon/EBCTester">GitHub README</a> explains how to do it with ESP-IDF 6.0.1 in VS Code.</p>
+
+<h2>Maker Mode: your wiring, no compiling</h2>
+<p>Since version 2.0 there are no fixed pins. Maker Mode lets you configure your own hardware in the browser, and the same release image runs on every self-built board.</p>
+<ul>
+  <li><strong>Enable</strong> functions you have built in, and leave the others off.</li>
+  <li><strong>Assign</strong> the pins for each function: tester UART, SD card (SDIO or SPI), status LED and more.</li>
+  <li><strong>Check</strong> before activating: the firmware rejects reserved pins and pins used twice.</li>
+</ul>
+<p><strong>Example:</strong> to add a DS3231 real-time clock, you tick <em>“Enable DS3231 RTC”</em> and enter its I²C pins (SDA, SCL) and, if connected, the interrupt pin. Use pins that are free on your board. The board then keeps the correct time even without Internet access.</p>
+<p class="todo"><em>[Screenshot 2026-11-09 102135.png – keep the existing image here]</em></p>
+<p>Maker Mode is selected automatically when GPIO 47 is open or connected to GND at the first start, which is the case on a DevKit. You can change your pins later in the same tab, for example when you add new hardware.</p>
+<p>All Maker Settings, the pin rules and the full technical reference are described in the <strong>Maker Edition manual (PDF)</strong>.</p>
+
+<h2>Safety</h2>
+<blockquote><strong>Batteries store a lot of energy. Wrong settings or bad connections can cause overheating or fire.</strong></blockquote>
+<ul>
+  <li>Enter voltages, currents and cut-off values from your battery's data sheet. EBCTester only checks the limits of the tester, not of your battery.</li>
+  <li>The software does not replace hardware protection such as a BMS, fuse or temperature monitoring. Do not leave long tests unattended without other safeguards.</li>
+  <li>If the serial connection is lost, EBCTester cannot guarantee that the tester stops. Check the tester after any connection error.</li>
+  <li>The web interface uses plain HTTP. Use it only in your own network or through the board's access point, never from the Internet.</li>
+</ul>
+<p><em>EBCTester is an independent hobby project and not a ZKETECH product. Licence: Apache 2.0.</em></p>
+
+<h2>Links</h2>
+<ul>
+  <li><a href="https://github.com/Gemelon/EBCTester">GitHub repository</a>: source code, releases and documentation</li>
+  <li><a href="https://gemelon.github.io/EBCTester/">Web flasher</a>: install the firmware from the browser</li>
+  <li>User manual, Maker Edition (PDF)</li>
+</ul>
+<p>Questions and test results from other ZKE models are welcome in the comments or as a GitHub issue.</p>
+
+</div>
+
+<script>
+document.getElementById('copy').addEventListener('click', async () => {
+  const el = document.getElementById('article');
+  const msg = document.getElementById('msg');
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      'text/html': new Blob([el.innerHTML], {type: 'text/html'}),
+      'text/plain': new Blob([el.innerText], {type: 'text/plain'})
+    })]);
+    msg.textContent = 'Copied – now paste into the Hackster editor.';
+  } catch (e) {
+    const r = document.createRange(); r.selectNodeContents(el);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    msg.textContent = 'Text is selected – press Ctrl+C.';
+  }
+});
+</script>
+</body>
+</html>

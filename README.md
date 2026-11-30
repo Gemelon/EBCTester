@@ -468,10 +468,25 @@ override them.
 | Connection | TX | RX | Settings |
 | --- | ---: | ---: | --- |
 | UART1 to tester | 10 | 11 | 9600 baud, 8O1 |
-| UART2 to PC dongle | 8 | 9 | 9600 baud, 8O1 |
+| UART2 to PC dongle | 9 | 8 | 9600 baud, 8O1 |
 
-The dongle bridge is **not implemented yet**. UART2 is initialized, but traffic
-is not forwarded to the manufacturer's software.
+To use the manufacturer's PC software, enable **Settings → EBC tester → Enable PC
+dongle bridge**, save, and restart EBCTester. The bridge is off by default. It
+forwards bytes unchanged between UART1 and UART2, without local commands,
+auto-connect, or recording. No tester model selection is required. End the PC
+test before disabling the bridge and restarting to restore normal operation.
+While the bridge is active, the **Bridge log** tab shows the forwarded bytes per
+direction with timestamps, decoded status frames and commands, checksum results,
+and UART parity, framing, overflow and break counters. The log can be paused,
+cleared and downloaded as a TSV file; it is kept in RAM only.
+
+If the log stays empty, use the diagnostics in the **Bridge log** tab. It shows
+the idle level of both RX pins; a permanently low pin suggests a missing
+connection, an unpowered dongle or swapped TX/RX lines. **Send connect to
+tester** checks UART1: the tester should answer with status frames. **Send test
+text to PC** writes `EBCTester UART2 test` to the dongle; open its COM port in a
+terminal program at 9600 baud, 8 data bits, odd parity, 1 stop bit to check
+UART2. Do not use these buttons while the PC software controls the tester.
 
 The current V2 configuration selects SPI for the SD card:
 

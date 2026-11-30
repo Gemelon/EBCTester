@@ -39,7 +39,7 @@ first start. Your hardware must, however, meet the following requirements:</p>
   <tbody>
   <tr><td class="k">Microcontroller</td><td>ESP32-S3 with 16 MB flash. Octal PSRAM (N16R8) is optional but recommended. Modules with the "U" suffix need an external 2.4 GHz antenna.</td></tr>
   <tr><td class="k">Tester UART</td><td>One TX and one RX pin, connected through a 3.3 V ↔ 5 V level shifter (for example TXS0104E) to the tester's TTL port. TX of the ESP32 goes to RX of the tester and vice versa.</td></tr>
-  <tr><td class="k">Dongle UART</td><td>A second TX/RX pair is required by the configuration (reserved for a future PC dongle bridge). It can be left unconnected, but the pins must be free.</td></tr>
+  <tr><td class="k">Dongle UART</td><td>A second TX/RX pair is required for the optional PC dongle bridge. It can be left unconnected, but the pins must be free.</td></tr>
   <tr><td class="k">SD card</td><td>4-bit SDMMC (CLK, CMD, D0–D3) or SPI (MISO, MOSI, CS, CLK); 10 kΩ pull-ups to 3.3 V on CMD and D0–D3 (SDMMC) or MISO/MOSI/CS (SPI). Card detect is optional and must be <b>high</b> when a card is inserted.</td></tr>
   <tr><td class="k">Status LEDs</td><td>Optional WS2812 (GRB) chain of 1–16 LEDs on one output-capable GPIO. The number of LEDs and their functions are set in <span class="ui">Settings → LEDs</span>.</td></tr>
   <tr><td class="k">Real-time clock</td><td>Optional DS3231 on I²C (SDA, SCL, optionally INT) with pull-ups to 3.3 V and a backup cell. Disabled by default; enabled in Maker Settings.</td></tr>

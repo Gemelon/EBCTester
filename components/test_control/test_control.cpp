@@ -155,7 +155,7 @@ void save_run_state()
     nvs_close(handle);
 }
 
-template <typename Writer> void save_setting(Writer writer)
+template <typename Writer> esp_err_t save_setting(Writer writer)
 {
     nvs_handle_t handle;
     esp_err_t err = open_nvs(NVS_READWRITE, &handle);
@@ -169,6 +169,23 @@ template <typename Writer> void save_setting(Writer writer)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Cannot store tester setting: %s", esp_err_to_name(err));
     }
+    return err;
+}
+
+esp_err_t read_bridge_setting(bool &enabled)
+{
+    nvs_handle_t handle;
+    uint8_t value = 0;
+    esp_err_t err = open_nvs(NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        err = nvs_get_u8(handle, "bridge", &value);
+        nvs_close(handle);
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) value = 0;
+    else if (err != ESP_OK) return err;
+    if (value > 1) return ESP_ERR_INVALID_ARG;
+    enabled = value != 0;
+    return ESP_OK;
 }
 
 /* Load tester selections on first use after the shared NVS initialization. */
@@ -698,12 +715,27 @@ std::string set_auto_connect(bool enabled)
 {
     std::lock_guard<std::recursive_mutex> guard(state_mutex);
     ensure_settings_loaded();
+    if (settings.bridge_active) return "The PC dongle controls the tester in bridge mode.";
     if (enabled && settings.model == 0) {
         return "Select and save a tester model in Settings first.";
     }
     settings.auto_connect = enabled;
     ebc_link_set_auto_connect(enabled);
     save_setting([&](nvs_handle_t handle) { return nvs_set_u8(handle, "auto", enabled ? 1 : 0); });
+    return "";
+}
+
+std::string set_bridge(bool enabled)
+{
+    std::lock_guard<std::recursive_mutex> guard(state_mutex);
+    ensure_settings_loaded();
+    if (capturing || test_control_configuration_busy()) {
+        return "Stop the operation and finish recording before changing bridge mode.";
+    }
+    if (save_setting([&](nvs_handle_t h) { return nvs_set_u8(h, "bridge", enabled); }) != ESP_OK) {
+        return "Could not save dongle bridge setting.";
+    }
+    settings.bridge_enabled = enabled;
     return "";
 }
 
@@ -758,6 +790,7 @@ std::string disconnect()
 {
     std::lock_guard<std::recursive_mutex> guard(state_mutex);
     ensure_settings_loaded();
+    if (settings.bridge_active) return "The PC dongle controls the tester in bridge mode.";
     if (controls_busy()) {
         return "Disconnecting is locked during an operation. Please stop it first.";
     }
@@ -1074,7 +1107,11 @@ extern "C" esp_err_t test_control_init(void)
             .on_tick = on_tick,
             .context = nullptr,
         };
-        err = ebc_link_init(&listener);
+        err = read_bridge_setting(settings.bridge_enabled);
+        if (err == ESP_OK) {
+            settings.bridge_active = settings.bridge_enabled;
+            err = ebc_link_init(&listener, settings.bridge_active);
+        }
     }
     if (err == ESP_OK) {
         err = register_web_extensions();

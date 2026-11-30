@@ -31,7 +31,27 @@ const ebc_config_t *ebc_config_get(void) { return &mock_config; }
 bool ebc_config_is_active(void) { return mock_config_active; }
 
 typedef int uart_port_t;
+typedef int gpio_num_t;
+static int gpio_get_level(gpio_num_t gpio) { return gpio == 9 ? 0 : 1; }
 typedef void *SemaphoreHandle_t;
+typedef void *QueueHandle_t;
+typedef enum {
+    UART_DATA, UART_BREAK, UART_BUFFER_FULL, UART_FIFO_OVF, UART_FRAME_ERR, UART_PARITY_ERR
+} uart_event_type_t;
+typedef struct {
+    uart_event_type_t type;
+    size_t size;
+} uart_event_t;
+#define pdTRUE 1
+static intptr_t parity_error_port;
+static int xQueueReceive(QueueHandle_t queue, void *item, int wait)
+{
+    (void)wait;
+    if (parity_error_port == 0 || (intptr_t)queue != parity_error_port) return 0;
+    ((uart_event_t *)item)->type = UART_PARITY_ERR;
+    parity_error_port = 0;
+    return pdTRUE;
+}
 typedef struct {
     int baud_rate, data_bits, parity, stop_bits, flow_ctrl, source_clk;
 } uart_config_t;
@@ -45,18 +65,35 @@ static int reads_remaining;
 static const uint8_t *uart_input;
 static size_t uart_input_length, uart_input_offset, uart_chunk_size;
 static int64_t uart_read_advance_us;
+static void (*created_task)(void *);
+static bool testing_bridge;
+static const uint8_t bridge_input[2][4] = {{0xFA, 0, 0xF8, 0xFF}, {0, 0xFA, 0xFF, 0xF8}};
+static unsigned bridge_writes[2];
+static const uint8_t *injected_bytes;
+static size_t injected_length;
+static void vTaskDelay(int ticks_to_wait) { (void)ticks_to_wait; }
 
 static SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static void xSemaphoreTake(SemaphoreHandle_t mutex, int wait) { (void)mutex; (void)wait; }
 static void xSemaphoreGive(SemaphoreHandle_t mutex) { (void)mutex; }
 static int xTaskCreate(void (*task)(void *), const char *name, int size, void *arg, int priority, void *handle)
 {
-    (void)task; (void)name; (void)size; (void)arg; (void)priority; (void)handle;
+    created_task = task;
+    (void)name; (void)size; (void)arg; (void)priority; (void)handle;
     return pdPASS;
 }
 static int uart_write_bytes(int port, const void *data, size_t size)
 {
-    (void)port;
+    if (testing_bridge) {
+        if (injected_bytes != NULL) {
+            assert(size == injected_length && memcmp(data, injected_bytes, size) == 0);
+            bridge_writes[port - 1]++;
+            return (int)size;
+        }
+        assert(size == 4 && memcmp(data, bridge_input[2 - port], size) == 0);
+        bridge_writes[port - 1]++;
+        return (int)size;
+    }
     assert(size == 10);
     sent_count++;
     sent_command = ((const uint8_t *)data)[1];
@@ -66,6 +103,11 @@ static int uart_read_bytes(int port, void *data, size_t size, int wait)
 {
     (void)port; (void)wait;
     if (reads_remaining-- == 0) longjmp(task_exit, 1);
+    if (testing_bridge) {
+        assert(size >= 4);
+        memcpy(data, bridge_input[port - 1], 4);
+        return 4;
+    }
     clock_us += uart_read_advance_us;
     size_t count = uart_input_length - uart_input_offset;
     if (count > size) count = size;
@@ -80,7 +122,8 @@ static void uart_flush_input(int port) { (void)port; }
 static void uart_wait_tx_done(int port, int wait) { (void)port; (void)wait; }
 static esp_err_t uart_driver_install(int port, int rx, int tx, int queue, void *handle, int flags)
 {
-    (void)port; (void)rx; (void)tx; (void)queue; (void)handle; (void)flags;
+    (void)port; (void)rx; (void)tx; (void)queue; (void)flags;
+    if (handle != NULL) *(void **)handle = (void *)(intptr_t)port;
     return ESP_OK;
 }
 static esp_err_t uart_param_config(int port, const uart_config_t *config)
@@ -293,18 +336,84 @@ static void test_uart_checksum_stream(void)
     assert(!status().connected && lost_count == before_lost + 1);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "bridge") == 0) {
+        testing_bridge = true;
+        assert(ebc_link_init(NULL, true) == ESP_OK);
+        ebc_link_set_expected_model(9);
+        ebc_link_set_auto_connect(true);
+        assert(ebc_link_connect() == ESP_ERR_INVALID_STATE);
+        assert(ebc_link_disconnect() == ESP_ERR_INVALID_STATE);
+        assert(ebc_link_queue_command(EBC_CMD_STOP, 0, 0, 0) == ESP_ERR_INVALID_STATE);
+        reads_remaining = 2;
+        parity_error_port = UART_NUM_2;
+        if (setjmp(task_exit) == 0) created_task(NULL);
+        assert(bridge_writes[0] == 1 && bridge_writes[1] == 1);
+
+        ebc_bridge_log_entry_t entries[4];
+        ebc_bridge_stats_t stats;
+        assert(ebc_link_bridge_active());
+        assert(ebc_link_bridge_read(0, entries, 4, &stats) == 3);
+        assert(stats.active && stats.oldest_seq == 0 && stats.next_seq == 3);
+        assert(entries[0].direction == EBC_BRIDGE_TESTER_TO_DONGLE && entries[0].flags == 0 &&
+               entries[0].length == 4 && memcmp(entries[0].data, bridge_input[0], 4) == 0);
+        /* The dongle chunk is split at the frame start and flagged by the parity event. */
+        assert(entries[1].direction == EBC_BRIDGE_DONGLE_TO_TESTER && entries[1].length == 1 &&
+               entries[1].flags == EBC_BRIDGE_FLAG_RX_ERROR);
+        assert(entries[2].seq == 2 && entries[2].length == 3 && entries[2].data[0] == 0xFA &&
+               entries[2].flags == EBC_BRIDGE_FLAG_RX_ERROR);
+        assert(stats.counters[0].bytes == 4 && stats.counters[1].bytes == 4 &&
+               stats.counters[0].parity_errors == 0 && stats.counters[1].parity_errors == 1);
+
+        static const uint8_t start[] = {0xFA, 0x01}, more[] = {0x02}, late[] = {0x03}, marker[] = {0xFA};
+        bridge_log(EBC_BRIDGE_TESTER_TO_DONGLE, start, 2, 0, 1000000);
+        bridge_log(EBC_BRIDGE_TESTER_TO_DONGLE, more, 1, 0, 1010000);
+        bridge_log(EBC_BRIDGE_TESTER_TO_DONGLE, late, 1, 0, 1050000);
+        assert(ebc_link_bridge_read(3, entries, 4, &stats) == 2);
+        assert(entries[0].length == 3 && entries[0].time_us == 1000000 && entries[1].length == 1);
+        for (int i = 0; i < EBC_BRIDGE_LOG_CAPACITY; ++i) {
+            bridge_log(EBC_BRIDGE_TESTER_TO_DONGLE, marker, 1, 0, 2000000);
+        }
+        assert(ebc_link_bridge_read(0, entries, 4, &stats) == 4);
+        assert(stats.next_seq == 5 + EBC_BRIDGE_LOG_CAPACITY && stats.oldest_seq == 5 && entries[0].seq == 5);
+
+        /* Diagnostic frames go out directly, are flagged and do not count as received bytes. */
+        static const uint8_t connect[] = {0xFA, 0x05, 0, 0, 0, 0, 0, 0, 0x05, 0xF8};
+        static const char text[] = "EBCTester UART2 test\r\n";
+        const uint32_t before = stats.next_seq;
+        injected_bytes = connect;
+        injected_length = sizeof(connect);
+        assert(ebc_link_bridge_send_test(EBC_BRIDGE_TEST_CONNECT) == ESP_OK && bridge_writes[0] == 2);
+        injected_bytes = (const uint8_t *)text;
+        injected_length = sizeof(text) - 1;
+        assert(ebc_link_bridge_send_test(EBC_BRIDGE_TEST_DONGLE_TEXT) == ESP_OK && bridge_writes[1] == 2);
+        assert(ebc_link_bridge_send_test((ebc_bridge_test_t)7) == ESP_ERR_INVALID_ARG);
+        assert(ebc_link_bridge_read(before, entries, 4, &stats) == 2);
+        assert(entries[0].direction == EBC_BRIDGE_DONGLE_TO_TESTER && entries[0].flags == EBC_BRIDGE_FLAG_INJECTED &&
+               entries[0].length == sizeof(connect) && memcmp(entries[0].data, connect, sizeof(connect)) == 0);
+        assert(entries[1].direction == EBC_BRIDGE_TESTER_TO_DONGLE && entries[1].flags == EBC_BRIDGE_FLAG_INJECTED &&
+               entries[1].length == sizeof(text) - 1);
+        assert(stats.counters[0].bytes == 4 + 4 + EBC_BRIDGE_LOG_CAPACITY && stats.counters[1].bytes == 4);
+        mock_config.tester.tester_uart.rx_gpio = 11;
+        mock_config.tester.dongle_uart.rx_gpio = 9;
+        assert(ebc_link_bridge_read(0, entries, 1, &stats) == 1);
+        assert(stats.rx_level[0] == 1 && stats.rx_level[1] == 0);
+        bridge_active = false;
+        assert(ebc_link_bridge_send_test(EBC_BRIDGE_TEST_CONNECT) == ESP_ERR_INVALID_STATE);
+        puts("Bidirectional raw bridge, exclusive UART ownership and bridge log passed.");
+        return 0;
+    }
     test_real_status_frames();
     test_checksum_variants();
     const ebc_link_listener_t callbacks = {received_frame, connection_lost, tick, NULL};
     mock_config.tester.tester_uart = (ebc_uart_config_t){17, 18, 9600};
     mock_config.tester.dongle_uart = (ebc_uart_config_t){8, 9, 9600};
     mock_config_active = false;
-    assert(ebc_link_init(&callbacks) == ESP_ERR_INVALID_STATE && lock == NULL);
+    assert(ebc_link_init(&callbacks, false) == ESP_ERR_INVALID_STATE && lock == NULL);
     assert(status().last_frame_age_ms == UINT32_MAX && status().last_invalid_frame_age_ms == UINT32_MAX);
     mock_config_active = true;
-    assert(ebc_link_init(&callbacks) == ESP_OK);
+    assert(ebc_link_init(&callbacks, false) == ESP_OK);
     assert(ebc_link_connect() == ESP_ERR_INVALID_STATE);
     receive(0x09, 0, true);
     assert(!status().connected && frame_count == 0);

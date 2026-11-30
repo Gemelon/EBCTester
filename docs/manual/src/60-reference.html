@@ -211,7 +211,7 @@ in FactoryMode without any setting. On a Maker device they are only a proposal i
   <thead><tr><th>Setting</th><th>Default</th><th>Setting</th><th>Default</th></tr></thead>
   <tbody>
   <tr><td class="k">Tester UART TX / RX</td><td>GPIO 10 / 11, 9600 Bd</td><td class="k">SD bus</td><td>SPI, 10 MHz</td></tr>
-  <tr><td class="k">Dongle UART TX / RX</td><td>GPIO 8 / 9, 9600 Bd</td><td class="k">SD SPI CLK / MOSI / MISO / CS</td><td>GPIO 6 / 7 / 5 / 17</td></tr>
+  <tr><td class="k">Dongle UART TX / RX</td><td>GPIO 9 / 8, 9600 Bd</td><td class="k">SD SPI CLK / MOSI / MISO / CS</td><td>GPIO 6 / 7 / 5 / 17</td></tr>
   <tr><td class="k">Averaging length</td><td>20 frames</td><td class="k">SDMMC CLK / CMD / D0–D3</td><td>GPIO 6 / 7 / 5 / 4 / 18 / 17</td></tr>
   <tr><td class="k">Device ID</td><td><code>EBC-A20</code></td><td class="k">Card detect</td><td>GPIO 13 (low = card inserted)</td></tr>
   <tr><td class="k">Status LED</td><td>on, GPIO 48</td><td class="k">Mount point</td><td><code>/sdcard</code></td></tr>
@@ -348,12 +348,23 @@ of the firmware. The three-pad solder jumper JP1 ties GPIO 47 to +3.3 V (pads 1�
   <tr><td>2</td><td>VIN_19V</td><td>19 V supply input (from the EBC-A20 power adapter)</td></tr>
   <tr><td>3</td><td>UART1_TX_5V</td><td>Data from EBCTester to the tester → tester RX</td></tr>
   <tr><td>4</td><td>UART1_RX_5V</td><td>Data from the tester → tester TX</td></tr>
-  <tr><td>5</td><td>UART2_TX_5V</td><td>Reserved for the PC dongle bridge</td></tr>
-  <tr><td>6</td><td>UART2_RX_5V</td><td>Reserved for the PC dongle bridge</td></tr>
+  <tr><td>5</td><td>UART2_TX_5V</td><td>From dongle TX (EBCTester RX, GPIO 8)</td></tr>
+  <tr><td>6</td><td>UART2_RX_5V</td><td>To dongle RX (EBCTester TX, GPIO 9)</td></tr>
   </tbody>
 </table>
-<p>TX/RX are named from the ESP32's point of view. UART2 is initialised by the firmware but the bridge between the
-manufacturer's PC software and the tester is not implemented yet.</p>
+<p>TX/RX are named from the ESP32's point of view. Exception: on the original board, the dongle pins are used opposite
+to their PCB net names (EBCTester sends on pin 6 and receives on pin 5); firmware 2.1.17 and later configure
+GPIO 9 as dongle TX and GPIO 8 as dongle RX. Enable the PC dongle bridge under Settings → EBC tester,
+save and restart. While active, only the PC software controls the tester. EBCTester does not record the run.
+End the PC test before restarting to return to normal operation. While active, the <span class="ui">Bridge log</span>
+tab lists the forwarded bytes in both directions with timestamps, decoded frames, checksum results and UART error
+counters. Parity or framing errors usually indicate a wrong baud rate, parity or wiring.</p>
+<p>If the log stays empty, check the RX levels shown in the tab: an idle UART line is high, a permanently low
+pin suggests a missing connection, an unpowered dongle or swapped TX/RX lines. <span class="ui">Send connect to
+tester</span> checks UART1; the tester should answer with status frames. <span class="ui">Send test text to
+PC</span> writes <code>EBCTester UART2 test</code> to the dongle; open its COM port in a terminal program at
+9600 baud, 8 data bits, odd parity, 1 stop bit. Do not use these buttons while the PC software controls the
+tester.</p>
 <h4>J3 – expansion connector (JST XH, 14-pin, 2.5 mm)</h4>
 <table class="compact">
   <thead><tr><th>Pin</th><th>Signal</th><th>Pin</th><th>Signal</th></tr></thead>
@@ -418,7 +429,7 @@ point.</p>
   <thead><tr><th>Function</th><th>GPIO</th><th>Function</th><th>GPIO</th></tr></thead>
   <tbody>
   <tr><td>UART1 TX / RX (tester)</td><td>10 / 11</td><td>SD CLK / CMD</td><td>6 / 7</td></tr>
-  <tr><td>UART2 TX / RX (dongle)</td><td>8 / 9</td><td>SD D0 / D1 / D2 / D3</td><td>5 / 4 / 18 / 17</td></tr>
+  <tr><td>UART2 TX / RX (dongle)</td><td>9 / 8</td><td>SD D0 / D1 / D2 / D3</td><td>5 / 4 / 18 / 17</td></tr>
   <tr><td>I²C SDA / SCL (RTC)</td><td>15 / 16</td><td>SD card detect (low = card)</td><td>13</td></tr>
   <tr><td>RTC INT/SQW</td><td>14</td><td>LED1/LED2 data (WS2812B)</td><td>48</td></tr>
   <tr><td>JP1 mode selection</td><td>47</td><td>Strapping pins, keep free</td><td>3, 45, 46</td></tr>
@@ -580,7 +591,7 @@ template for your own module build:</p>
   <thead><tr><th>Function</th><th>GPIO</th><th>Function</th><th>GPIO</th></tr></thead>
   <tbody>
   <tr><td>Tester UART TX / RX</td><td>10 / 11</td><td>SD bus</td><td>SPI, 10 MHz</td></tr>
-  <tr><td>Dongle UART TX / RX</td><td>8 / 9</td><td>SPI CLK / MOSI</td><td>6 / 7</td></tr>
+  <tr><td>Dongle UART TX / RX</td><td>9 / 8</td><td>SPI CLK / MOSI</td><td>6 / 7</td></tr>
   <tr><td>Status LED (on the development board)</td><td>48</td><td>SPI MISO / CS</td><td>5 / 17</td></tr>
   </tbody>
 </table>

@@ -16,8 +16,8 @@ if not compiler:
 
 with tempfile.TemporaryDirectory(prefix="ebctester-link-") as temporary:
     work = Path(temporary)
-    for name in ("driver/uart.h", "esp_log.h", "esp_system.h", "esp_timer.h",
-                 "freertos/FreeRTOS.h", "freertos/semphr.h", "freertos/task.h", "sdkconfig.h"):
+    for name in ("driver/gpio.h", "driver/uart.h", "esp_log.h", "esp_system.h", "esp_timer.h",
+                 "freertos/FreeRTOS.h", "freertos/queue.h", "freertos/semphr.h", "freertos/task.h", "sdkconfig.h"):
         stub = work / name
         stub.parent.mkdir(parents=True, exist_ok=True)
         stub.write_text("", encoding="ascii")
@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="ebctester-link-") as temporary:
                    *[f"-I{include}" for include in includes], *map(str, sources), "-o", str(executable)]
     subprocess.run(command, cwd=work, check=True)
     subprocess.run([str(executable)], cwd=work, check=True)
+    subprocess.run([str(executable), "bridge"], cwd=work, check=True)
 
     for name in ("nvs.h",):
         (work / name).write_text("", encoding="ascii")

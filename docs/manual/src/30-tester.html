@@ -17,7 +17,7 @@ restart that follows <span class="ui">Save and restart</span>.</p>
   <tbody>
   <tr><td class="k">Tester UART TX / RX GPIO</td><td>−1 … 48</td><td>Pins of UART1 to the tester (ESP32 point of view: TX sends to the tester). Required when active.</td></tr>
   <tr><td class="k">Tester UART baud rate</td><td>1200 … 115200</td><td>The EBC testers use 9600 Bd (8 data bits, odd parity, 1 stop bit). Change only for special adapters.</td></tr>
-  <tr><td class="k">Dongle UART TX / RX GPIO, baud rate</td><td>−1 … 48 / 1200 … 115200</td><td>UART2, reserved for the bridge to the manufacturer's PC software (not implemented yet). Two free pins are required when active.</td></tr>
+  <tr><td class="k">Dongle UART TX / RX GPIO, baud rate</td><td>−1 … 48 / 1200 … 115200</td><td>UART2 for the optional PC dongle bridge. Enable the bridge in Settings → EBC tester, save and restart. Two free pins are required when active.</td></tr>
   <tr><td class="k">Frames per stored average</td><td>1 … 120</td><td>The tester sends about one status message per second. This many messages are averaged into one stored measurement (default 20, about one measurement every 20 s). A mode, step, cycle or set-point change always starts a new average.</td></tr>
   <tr><td class="k">Device ID</td><td>text</td><td>Identifier stored with plans and test runs (default <code>EBC-A20</code>).</td></tr>
   <tr><td class="k">Enable Home Assistant MQTT</td><td>on/off</td><td>Initial state of the MQTT client. The broker itself is configured under <span class="ui">Settings → Home Assistant MQTT</span>.</td></tr>

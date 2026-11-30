@@ -23,17 +23,17 @@ menu "EBCTester"
             help
                 The EBC protocol uses 8 data bits, odd parity and 1 stop bit.
 
-        comment "UART2: PC dongle <-> ESP32 (bridge to UART1 is not implemented yet)"
+        comment "UART2: PC dongle <-> ESP32 (raw bridge to UART1 when enabled)"
 
         config EBC_DONGLE_UART_TX_GPIO
             int "Dongle UART2 TX GPIO"
             range 0 48
-            default 8
+            default 9
 
         config EBC_DONGLE_UART_RX_GPIO
             int "Dongle UART2 RX GPIO"
             range 0 48
-            default 9
+            default 8
 
         config EBC_DONGLE_UART_BAUD
             int "Dongle UART2 baud rate"

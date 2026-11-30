@@ -342,6 +342,13 @@ int main(void)
     assert(stored_blob.payload.rtc.int_gpio == 14 && stored_blob.payload.rtc.sda_gpio == 15 &&
            stored_blob.payload.rtc.scl_gpio == 16);
     assert(strcmp(write_order, "BMAC") == 0);
+    stored_blob.payload.tester.dongle_uart.tx_gpio = 8;
+    stored_blob.payload.tester.dongle_uart.rx_gpio = 9;
+    stored_blob.crc = esp_crc32_le(0, (const uint8_t *)&stored_blob.payload, stored_blob.length);
+    reboot();
+    assert(ebc_config_init() == ESP_OK && ebc_config_is_active());
+    assert(ebc_config_get()->tester.dongle_uart.tx_gpio == 9 && ebc_config_get()->tester.dongle_uart.rx_gpio == 8);
+    assert(stored_blob.payload.tester.dongle_uart.tx_gpio == 9 && stored_blob.payload.tester.dongle_uart.rx_gpio == 8);
     next = *ebc_config_get();
     next.rtc.enabled = 0;
     next.rtc.int_gpio = 9;

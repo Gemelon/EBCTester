@@ -28,6 +28,7 @@ extern "C" bool ebc_config_is_active(void) { return true; }
 using nvs_open_mode_t = int;
 using nvs_handle_t = int;
 static uint8_t persisted_model, staged_model;
+static uint8_t persisted_bridge, staged_bridge;
 static bool model_stored, fail_open, fail_write, fail_commit, resistance_busy;
 static ebc_link_status_t mock_link{};
 static test_store::RecorderStatus mock_recorder;
@@ -45,6 +46,10 @@ static esp_err_t nvs_get_blob(nvs_handle_t, const char *, void *, size_t *) { re
 static esp_err_t nvs_get_str(nvs_handle_t, const char *, char *, size_t *) { return ESP_ERR_NVS_NOT_FOUND; }
 static esp_err_t nvs_get_u8(nvs_handle_t, const char *key, uint8_t *value)
 {
+    if (std::strcmp(key, "bridge") == 0) {
+        *value = persisted_bridge;
+        return ESP_OK;
+    }
     if (std::strcmp(key, "model") != 0 || !model_stored) return ESP_ERR_NVS_NOT_FOUND;
     *value = persisted_model;
     return ESP_OK;
@@ -55,11 +60,13 @@ static esp_err_t nvs_set_u8(nvs_handle_t, const char *key, uint8_t value)
 {
     if (fail_write) return ESP_ERR_NO_MEM;
     if (std::strcmp(key, "model") == 0) staged_model = value;
+    if (std::strcmp(key, "bridge") == 0) staged_bridge = value;
     return ESP_OK;
 }
 static esp_err_t nvs_commit(nvs_handle_t)
 {
     if (fail_commit) return ESP_ERR_NO_MEM;
+    persisted_bridge = staged_bridge;
     if (staged_model != 0) {
         persisted_model = staged_model;
         model_stored = true;
@@ -81,7 +88,7 @@ extern "C" esp_err_t battery_database_execute(battery_database_operation_t, void
 
 extern "C" {
 esp_err_t test_store_init() { return ESP_OK; }
-esp_err_t ebc_link_init(const ebc_link_listener_t *) { return ESP_OK; }
+esp_err_t ebc_link_init(const ebc_link_listener_t *, bool) { return ESP_OK; }
 void ebc_link_get_status(ebc_link_status_t *status) { *status = mock_link; }
 void ebc_link_set_expected_model(uint8_t model) { mock_link.expected_model = model; }
 void ebc_link_set_auto_connect(bool enabled) { mock_link.auto_connect = enabled; }
@@ -125,6 +132,14 @@ esp_err_t register_web_extensions() { return ESP_OK; }
 int main()
 {
     using namespace test_control;
+    assert(test_control_init() == ESP_OK && !get_settings().bridge_active);
+    assert(set_bridge(true).empty() && !get_settings().bridge_active);
+    assert(test_control_init() == ESP_OK && get_settings().bridge_active);
+    fail_commit = true;
+    assert(!set_bridge(false).empty() && get_settings().bridge_enabled);
+    fail_commit = false;
+    assert(set_bridge(false).empty() && get_settings().bridge_active);
+    assert(test_control_init() == ESP_OK && !get_settings().bridge_active);
     assert(get_settings().model == 0);
     assert(!connect().empty() && connect_calls == 0);
     assert(!set_auto_connect(true).empty());

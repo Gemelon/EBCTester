@@ -355,6 +355,18 @@ static bool enforce_factory_rtc(ebc_config_t *cfg)
     return changed;
 }
 
+static bool migrate_factory_dongle_pins(ebc_config_t *cfg)
+{
+    /* Up to 2.1.16 the dongle used TX GPIO8/RX GPIO9, which does not match the original board's J4. */
+    ebc_uart_config_t *uart = &cfg->tester.dongle_uart;
+    if (firmware_mode != EBC_FW_FACTORY || uart->tx_gpio != 8 || uart->rx_gpio != 9 ||
+        (CONFIG_EBC_DONGLE_UART_TX_GPIO == 8 && CONFIG_EBC_DONGLE_UART_RX_GPIO == 9)) return false;
+    uart->tx_gpio = CONFIG_EBC_DONGLE_UART_TX_GPIO;
+    uart->rx_gpio = CONFIG_EBC_DONGLE_UART_RX_GPIO;
+    ESP_LOGI(TAG, "FactoryMode dongle UART moved to TX GPIO%d/RX GPIO%d", uart->tx_gpio, uart->rx_gpio);
+    return true;
+}
+
 static esp_err_t load(bool *valid)
 {
     *valid = false;
@@ -411,6 +423,7 @@ static esp_err_t load(bool *valid)
                     memcpy(&config, &blob->payload, sizeof(config));
                     firmware_mode = (ebc_fw_mode_t)mode;
                     if (enforce_factory_rtc(&config)) migrated = true;
+                    if (migrate_factory_dongle_pins(&config)) migrated = true;
                     config_active = active == 1;
                     if (config_active && ebc_config_validate(&config, true) != ESP_OK) {
                         config_active = false;

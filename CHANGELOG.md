@@ -3,6 +3,68 @@
 
 # Changelog
 
+## [2.1.17] - 2026-11-30
+
+- Swapped the PC dongle UART pins: EBCTester now sends to the dongle on GPIO9
+  (J4 pin 6) and receives on GPIO8 (J4 pin 5). With the previous assignment,
+  bytes from EBCTester never reached the PC.
+- In FactoryMode, a saved configuration with the old dongle pins (TX 8, RX 9) is
+  migrated automatically on first start. Custom MakerMode pin settings are kept.
+- Known limitation: the PCB net names `UART2_TX`/`UART2_RX` on J4 pins 5/6 do
+  not match this assignment. Not yet verified with a physical dongle.
+
+## [2.1.16] - 2026-11-30
+
+- Added interface diagnostics to the **Bridge log** tab: the live idle level of
+  both RX pins, plus buttons that send a connect or disconnect command to the
+  tester and a test text line (`EBCTester UART2 test`) to the PC dongle.
+- Diagnostic bytes appear in the log as "EBCTester → Tester" or
+  "EBCTester → PC" and are not counted as received bytes.
+- Known limitation: an injected command can interfere with an active PC
+  session; use the buttons only while the PC software is idle. Not yet
+  verified with a physical dongle.
+
+## [2.1.15] - 2026-11-30
+
+- Added a **Bridge log** tab that appears while the PC dongle bridge is active.
+  It lists the forwarded bytes per direction with timestamps and gaps, decodes
+  status frames and commands including checksum checks, and shows the UART
+  settings plus parity, framing, overflow, break and write-error counters.
+  The log can be paused, cleared and downloaded as TSV.
+- The device keeps the last 256 log lines in RAM only (allocated only in bridge
+  mode); the browser view keeps up to 2000 lines. Nothing is written to SD.
+- Verified with host tests and simulated UARTs; not yet verified with a
+  physical dongle and the PC software.
+
+## [2.1.14] - 2026-11-30
+
+- Added an optional PC dongle bridge under **Settings → EBC tester**. Save and
+  restart to switch between local tester control and raw two-way UART forwarding.
+  The bridge is off by default and does not record PC-controlled tests.
+- Verified forwarding and exclusive control with simulated UARTs; operation
+  with a physical dongle has not yet been verified.
+
+## [2.0.13] - 2026-11-13
+
+### Fixed
+
+- Recover SDMMC/SPI cards after runtime transfer timeouts, CRC errors and invalid
+  responses instead of leaving database accesses stuck on an unusable mount.
+- Block new storage accesses during recovery, wait for the current access to
+  release its files, and reinitialize with retry delays capped at 30 seconds.
+  Keep the configured bus and clock; never format or replay failed writes.
+- Avoid reusing a potentially freed card after filesystem cleanup fails;
+  report that a device restart is required.
+
+### Validation and limitations
+
+- SD fault-injection, card-detection and publication host tests passed. Full
+  ESP-IDF build and local publication succeeded; the versioned BIN matches the
+  built image and the manifest's version, size and SHA256.
+- Recovery on physical hardware is not yet verified and cannot repair damaged
+  files or eliminate underlying card, power or signal faults. No flashing,
+  battery test or public OTA upload was performed.
+
 ## [2.0.12] - 2026-11-13
 
 ### Added

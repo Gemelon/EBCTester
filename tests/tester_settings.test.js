@@ -40,6 +40,10 @@ function fixture() {
       requests.push({ url, options });
       if (url === "/api/tester/status") return { ok: true, json: async () => state };
       if (url === "/api/status") return { ok: true, json: async () => ({ csrfToken: "fixture-csrf" }) };
+      if (url === "/api/tester/bridge") {
+        state = { ...state, bridgeEnabled: JSON.parse(options.body).enabled };
+        return { ok: true, text: async () => "Saved for the next restart." };
+      }
       assert.equal(url, "/api/tester/model");
       if (saveError) return { ok: false, text: async () => saveError };
       state = { ...state, link: { hasModel: true, model: JSON.parse(options.body).model } };
@@ -110,4 +114,16 @@ test("cancelled settings confirmation sends no model update", async () => {
   await page.submit();
   assert.equal(page.requests.filter(request => request.url === "/api/tester/model").length, 0);
   assert.equal(page.element("tester-model-save").disabled, false);
+});
+
+test("the bridge setting can be saved without selecting a tester model", async () => {
+  const page = fixture();
+  await settle();
+  page.status({ link: { hasModel: false }, bridgeActive: false });
+  page.element("tester-bridge").checked = true;
+  await page.element("tester-bridge-form").listeners.submit({ preventDefault() {} });
+  const post = page.requests.find(request => request.url === "/api/tester/bridge");
+  assert.deepEqual(JSON.parse(post.options.body), { enabled: true });
+  assert.equal(post.options.headers["X-CSRF-Token"], "fixture-csrf");
+  assert.equal(page.element("tester-bridge").checked, true);
 });

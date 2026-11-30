@@ -5,13 +5,16 @@
 #include "ebc_link.h"
 #include "ebc_model.h"
 
+#include <stdlib.h>
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ebc_config.h"
@@ -25,6 +28,8 @@
 #define CONNECTION_TIMEOUT_US (5 * 1000 * 1000)
 #define CONNECT_RETRY_US (3 * 1000 * 1000)
 #define TICK_US (500 * 1000)
+/* Bytes arriving later than this start a new log line (a 19-byte frame takes ~20 ms at 9600 baud). */
+#define BRIDGE_GAP_US (30 * 1000)
 
 static const char *TAG = "ebc_link";
 
@@ -52,6 +57,14 @@ static bool active_version_known;
 static uint16_t active_version;
 static ebc_model_detection_t active_detection;
 static bool control_enabled;
+static bool bridge_active;
+static QueueHandle_t bridge_queues[2];
+static SemaphoreHandle_t bridge_lock;
+static ebc_bridge_log_entry_t *bridge_log_entries;
+static uint32_t bridge_next_seq;
+static int64_t bridge_last_byte_us;
+static ebc_bridge_counters_t bridge_counters[2];
+static bool bridge_rx_error[2];
 
 const char *ebc_link_mode_name(uint8_t mode)
 {
@@ -89,19 +102,27 @@ bool ebc_link_mode_is_idle(uint8_t mode)
     return mode == 0x00 || mode == 0x01 || mode == 0x02 || mode == 0x14 || mode == 0x15 || mode == 0x16;
 }
 
-static void send_frame(uint8_t command, uint16_t p1, uint16_t p2, uint16_t p3)
+static void build_command_frame(uint8_t command, uint16_t p1, uint16_t p2, uint16_t p3,
+                                uint8_t frame[COMMAND_FRAME_LENGTH])
 {
-    uint8_t frame[COMMAND_FRAME_LENGTH] = {
+    const uint8_t bytes[COMMAND_FRAME_LENGTH] = {
         FRAME_START, command,
         (uint8_t)(p1 / 240), (uint8_t)(p1 % 240),
         (uint8_t)(p2 / 240), (uint8_t)(p2 % 240),
         (uint8_t)(p3 / 240), (uint8_t)(p3 % 240),
         0, FRAME_END};
+    memcpy(frame, bytes, sizeof(bytes));
     uint8_t checksum = 0;
     for (int i = 1; i <= 7; ++i) {
         checksum ^= frame[i];
     }
     frame[8] = checksum;
+}
+
+static void send_frame(uint8_t command, uint16_t p1, uint16_t p2, uint16_t p3)
+{
+    uint8_t frame[COMMAND_FRAME_LENGTH];
+    build_command_frame(command, p1, p2, p3, frame);
     ESP_LOGI(TAG, "Sending command 0x%02X (%u, %u, %u)", command, p1, p2, p3);
     uart_write_bytes(TESTER_UART, frame, sizeof(frame));
 }
@@ -279,6 +300,148 @@ static void handle_frame(const uint8_t *buffer, int64_t now)
     }
 }
 
+static void bridge_log(int direction, const uint8_t *bytes, int count, uint8_t flags, int64_t now)
+{
+    xSemaphoreTake(bridge_lock, portMAX_DELAY);
+    if ((flags & EBC_BRIDGE_FLAG_INJECTED) == 0) bridge_counters[direction].bytes += (uint32_t)count;
+    if ((flags & EBC_BRIDGE_FLAG_WRITE_FAILED) != 0) bridge_counters[direction].write_errors++;
+    for (int i = 0; i < count; ++i) {
+        ebc_bridge_log_entry_t *entry = bridge_next_seq > 0
+            ? &bridge_log_entries[(bridge_next_seq - 1) % EBC_BRIDGE_LOG_CAPACITY] : NULL;
+        if (entry == NULL || entry->direction != direction || entry->flags != flags ||
+            entry->length == EBC_BRIDGE_LOG_DATA_MAX || bytes[i] == FRAME_START ||
+            now - bridge_last_byte_us > BRIDGE_GAP_US) {
+            entry = &bridge_log_entries[bridge_next_seq % EBC_BRIDGE_LOG_CAPACITY];
+            memset(entry, 0, sizeof(*entry));
+            entry->seq = bridge_next_seq++;
+            entry->time_us = now;
+            entry->direction = (uint8_t)direction;
+            entry->flags = flags;
+        }
+        entry->data[entry->length++] = bytes[i];
+        bridge_last_byte_us = now;
+    }
+    xSemaphoreGive(bridge_lock);
+}
+
+static void drain_uart_events(int direction)
+{
+    uart_event_t event;
+    while (xQueueReceive(bridge_queues[direction], &event, 0) == pdTRUE) {
+        xSemaphoreTake(bridge_lock, portMAX_DELAY);
+        ebc_bridge_counters_t *counters = &bridge_counters[direction];
+        switch (event.type) {
+        case UART_PARITY_ERR: counters->parity_errors++; bridge_rx_error[direction] = true; break;
+        case UART_FRAME_ERR: counters->frame_errors++; bridge_rx_error[direction] = true; break;
+        case UART_FIFO_OVF:
+        case UART_BUFFER_FULL: counters->overflows++; bridge_rx_error[direction] = true; break;
+        case UART_BREAK: counters->breaks++; bridge_rx_error[direction] = true; break;
+        default: break;
+        }
+        xSemaphoreGive(bridge_lock);
+    }
+}
+
+/* direction 0 reads the tester and writes the dongle, direction 1 the reverse. */
+static int forward_bytes(int direction)
+{
+    const uart_port_t from = direction == EBC_BRIDGE_TESTER_TO_DONGLE ? TESTER_UART : DONGLE_UART;
+    const uart_port_t to = direction == EBC_BRIDGE_TESTER_TO_DONGLE ? DONGLE_UART : TESTER_UART;
+    uint8_t bytes[256];
+    drain_uart_events(direction);
+    int count = uart_read_bytes(from, bytes, sizeof(bytes), 0);
+    if (count < 0) {
+        ESP_LOGE(TAG, "Bridge read failed on UART%d", (int)from);
+        return -1;
+    }
+    if (count == 0) return 0;
+    uint8_t flags = 0;
+    if (bridge_rx_error[direction]) {
+        bridge_rx_error[direction] = false;
+        flags |= EBC_BRIDGE_FLAG_RX_ERROR;
+    }
+    if (uart_write_bytes(to, bytes, count) != count) {
+        ESP_LOGE(TAG, "Bridge transfer failed: UART%d to UART%d", (int)from, (int)to);
+        flags |= EBC_BRIDGE_FLAG_WRITE_FAILED;
+    }
+    bridge_log(direction, bytes, count, flags, esp_timer_get_time());
+    return count;
+}
+
+static void bridge_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        int replies = forward_bytes(EBC_BRIDGE_TESTER_TO_DONGLE);
+        int commands = forward_bytes(EBC_BRIDGE_DONGLE_TO_TESTER);
+        if (replies <= 0 && commands <= 0) vTaskDelay(1);
+    }
+}
+
+bool ebc_link_bridge_active(void)
+{
+    return bridge_active;
+}
+
+size_t ebc_link_bridge_read(uint32_t since, ebc_bridge_log_entry_t *entries, size_t max,
+                            ebc_bridge_stats_t *stats)
+{
+    memset(stats, 0, sizeof(*stats));
+    if (!bridge_active) return 0;
+    size_t count = 0;
+    xSemaphoreTake(bridge_lock, portMAX_DELAY);
+    const uint32_t oldest = bridge_next_seq > EBC_BRIDGE_LOG_CAPACITY
+        ? bridge_next_seq - EBC_BRIDGE_LOG_CAPACITY : 0;
+    for (uint32_t seq = since < oldest ? oldest : since; seq < bridge_next_seq && count < max; ++seq) {
+        entries[count++] = bridge_log_entries[seq % EBC_BRIDGE_LOG_CAPACITY];
+    }
+    stats->active = true;
+    stats->oldest_seq = oldest;
+    stats->next_seq = bridge_next_seq;
+    memcpy(stats->counters, bridge_counters, sizeof(bridge_counters));
+    xSemaphoreGive(bridge_lock);
+    stats->now_us = esp_timer_get_time();
+    const ebc_config_t *cfg = ebc_config_get();
+    const int rx_gpio[2] = {cfg != NULL ? cfg->tester.tester_uart.rx_gpio : -1,
+                            cfg != NULL ? cfg->tester.dongle_uart.rx_gpio : -1};
+    for (int i = 0; i < 2; ++i) {
+        stats->rx_level[i] = rx_gpio[i] >= 0 ? (int8_t)gpio_get_level((gpio_num_t)rx_gpio[i]) : -1;
+    }
+    return count;
+}
+
+esp_err_t ebc_link_bridge_send_test(ebc_bridge_test_t test)
+{
+    static const char text[] = "EBCTester UART2 test\r\n";
+    if (!bridge_active) return ESP_ERR_INVALID_STATE;
+    uint8_t frame[COMMAND_FRAME_LENGTH];
+    const uint8_t *bytes = frame;
+    int count = COMMAND_FRAME_LENGTH;
+    uart_port_t port = TESTER_UART;
+    int direction = EBC_BRIDGE_DONGLE_TO_TESTER;
+    switch (test) {
+    case EBC_BRIDGE_TEST_CONNECT:
+        build_command_frame(EBC_CMD_CONNECT, 0, 0, 0, frame);
+        break;
+    case EBC_BRIDGE_TEST_DISCONNECT:
+        build_command_frame(EBC_CMD_DISCONNECT, 0, 0, 0, frame);
+        break;
+    case EBC_BRIDGE_TEST_DONGLE_TEXT:
+        bytes = (const uint8_t *)text;
+        count = (int)sizeof(text) - 1;
+        port = DONGLE_UART;
+        direction = EBC_BRIDGE_TESTER_TO_DONGLE;
+        break;
+    default:
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t flags = EBC_BRIDGE_FLAG_INJECTED;
+    if (uart_write_bytes(port, bytes, count) != count) flags |= EBC_BRIDGE_FLAG_WRITE_FAILED;
+    bridge_log(direction, bytes, count, flags, esp_timer_get_time());
+    ESP_LOGI(TAG, "Bridge test: sent %d bytes on UART%d", count, (int)port);
+    return (flags & EBC_BRIDGE_FLAG_WRITE_FAILED) != 0 ? ESP_FAIL : ESP_OK;
+}
+
 static void link_task(void *arg)
 {
     uint8_t chunk[64];
@@ -329,7 +492,6 @@ static void link_task(void *arg)
             handle_frame(frame, now);
         }
 
-        /* The dongle bridge is not implemented yet; keep its receive buffer empty. */
         uart_flush_input(DONGLE_UART);
 
         bool lost = false;
@@ -383,7 +545,7 @@ static void shutdown_handler(void)
     }
 }
 
-static esp_err_t configure_uart(uart_port_t port, int tx, int rx, int baud)
+static esp_err_t configure_uart(uart_port_t port, int tx, int rx, int baud, QueueHandle_t *queue)
 {
     const uart_config_t config = {
         .baud_rate = baud,
@@ -393,7 +555,7 @@ static esp_err_t configure_uart(uart_port_t port, int tx, int rx, int baud)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    esp_err_t err = uart_driver_install(port, 1024, 256, 0, NULL, 0);
+    esp_err_t err = uart_driver_install(port, 1024, 256, queue != NULL ? 32 : 0, queue, 0);
     if (err == ESP_OK) {
         err = uart_param_config(port, &config);
     }
@@ -408,31 +570,50 @@ static esp_err_t configure_uart(uart_port_t port, int tx, int rx, int baud)
     return ESP_OK;
 }
 
-esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener)
+esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
 {
     const ebc_config_t *cfg = ebc_config_get();
     if (cfg == NULL || !ebc_config_is_active()) {
         ESP_LOGW(TAG, "UART initialization refused: device configuration is inactive");
         return ESP_ERR_INVALID_STATE;
     }
-    if (lock != NULL) {
+    if (lock != NULL || bridge_active) {
         return ESP_ERR_INVALID_STATE;
-    }
-    lock = xSemaphoreCreateMutex();
-    if (lock == NULL) {
-        return ESP_ERR_NO_MEM;
     }
     if (link_listener != NULL) {
         listener = *link_listener;
     }
+    if (bridge) {
+        bridge_log_entries = calloc(EBC_BRIDGE_LOG_CAPACITY, sizeof(*bridge_log_entries));
+        bridge_lock = xSemaphoreCreateMutex();
+        if (bridge_log_entries == NULL || bridge_lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
     esp_err_t err = configure_uart(TESTER_UART, cfg->tester.tester_uart.tx_gpio,
-                                   cfg->tester.tester_uart.rx_gpio, cfg->tester.tester_uart.baud);
+                                   cfg->tester.tester_uart.rx_gpio, cfg->tester.tester_uart.baud,
+                                   bridge ? &bridge_queues[EBC_BRIDGE_TESTER_TO_DONGLE] : NULL);
     if (err == ESP_OK) {
         err = configure_uart(DONGLE_UART, cfg->tester.dongle_uart.tx_gpio, cfg->tester.dongle_uart.rx_gpio,
-                             cfg->tester.dongle_uart.baud);
+                             cfg->tester.dongle_uart.baud,
+                             bridge ? &bridge_queues[EBC_BRIDGE_DONGLE_TO_TESTER] : NULL);
     }
     if (err != ESP_OK) {
         return err;
+    }
+    if (bridge) {
+        /* No protocol task, command mutex or shutdown command in passthrough mode. */
+        bridge_active = true;
+        if (xTaskCreate(bridge_task, "ebc_bridge", 4096, NULL, 6, NULL) != pdPASS) {
+            bridge_active = false;
+            return ESP_ERR_NO_MEM;
+        }
+        ESP_LOGI(TAG, "Dongle bridge active; PC software owns the tester");
+        return ESP_OK;
+    }
+    lock = xSemaphoreCreateMutex();
+    if (lock == NULL) {
+        return ESP_ERR_NO_MEM;
     }
     err = esp_register_shutdown_handler(shutdown_handler);
     if (err != ESP_OK) {
@@ -506,6 +687,7 @@ void ebc_link_set_expected_model(uint8_t model)
 
 esp_err_t ebc_link_queue_command(uint8_t command, uint16_t p1, uint16_t p2, uint16_t p3)
 {
+    if (bridge_active) return ESP_ERR_INVALID_STATE;
     if (lock == NULL || p1 > EBC_PARAM_MAX || p2 > EBC_PARAM_MAX || p3 > EBC_PARAM_MAX) {
         return ESP_ERR_INVALID_ARG;
     }

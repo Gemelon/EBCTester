@@ -71,8 +71,66 @@ typedef struct {
     void *context;
 } ebc_link_listener_t;
 
-/* Configures UART1 (tester) and UART2 (dongle) and starts the receive task. */
-esp_err_t ebc_link_init(const ebc_link_listener_t *listener);
+#define EBC_BRIDGE_LOG_DATA_MAX 32
+#define EBC_BRIDGE_LOG_CAPACITY 256
+
+typedef enum {
+    EBC_BRIDGE_TESTER_TO_DONGLE = 0,
+    EBC_BRIDGE_DONGLE_TO_TESTER = 1,
+} ebc_bridge_direction_t;
+
+/* The receiving UART reported a parity, framing, overflow or break event before these bytes. */
+#define EBC_BRIDGE_FLAG_RX_ERROR 0x01
+/* The bytes could not be written to the other UART. */
+#define EBC_BRIDGE_FLAG_WRITE_FAILED 0x02
+/* Diagnostic bytes sent by EBCTester itself, not forwarded from the other side. */
+#define EBC_BRIDGE_FLAG_INJECTED 0x04
+
+typedef enum {
+    EBC_BRIDGE_TEST_CONNECT = 0,    /* connect command to the tester */
+    EBC_BRIDGE_TEST_DISCONNECT = 1, /* disconnect command to the tester */
+    EBC_BRIDGE_TEST_DONGLE_TEXT = 2, /* ASCII test line to the dongle/PC */
+} ebc_bridge_test_t;
+
+typedef struct {
+    uint32_t seq;
+    int64_t time_us; /* esp_timer time of the first byte */
+    uint8_t direction;
+    uint8_t flags;
+    uint8_t length;
+    uint8_t data[EBC_BRIDGE_LOG_DATA_MAX];
+} ebc_bridge_log_entry_t;
+
+/* Counters of the receiving UART for one direction. */
+typedef struct {
+    uint32_t bytes;
+    uint32_t write_errors;
+    uint32_t parity_errors;
+    uint32_t frame_errors;
+    uint32_t overflows;
+    uint32_t breaks;
+} ebc_bridge_counters_t;
+
+typedef struct {
+    bool active;
+    uint32_t oldest_seq;
+    uint32_t next_seq;
+    int64_t now_us;
+    ebc_bridge_counters_t counters[2]; /* indexed by ebc_bridge_direction_t */
+    /* Current level of the receiving pin per direction: 1 high (idle), 0 low, -1 unknown. */
+    int8_t rx_level[2];
+} ebc_bridge_stats_t;
+
+/* Configures UART1 (tester) and UART2 (dongle) and starts the receive task.
+ * With bridge=true, bytes are forwarded unchanged in both directions and logged. */
+esp_err_t ebc_link_init(const ebc_link_listener_t *listener, bool bridge);
+bool ebc_link_bridge_active(void);
+/* Copies up to max log entries with seq >= since, oldest first. The newest entry may
+ * still grow, so clients should request again from its seq. */
+size_t ebc_link_bridge_read(uint32_t since, ebc_bridge_log_entry_t *entries, size_t max,
+                            ebc_bridge_stats_t *stats);
+/* Diagnostics in bridge mode: sends a test frame and logs it with EBC_BRIDGE_FLAG_INJECTED. */
+esp_err_t ebc_link_bridge_send_test(ebc_bridge_test_t test);
 void ebc_link_get_status(ebc_link_status_t *status);
 /* Parses and validates a complete status frame without UART or UI dependencies. */
 bool ebc_frame_parse(const uint8_t *buffer, size_t length, ebc_frame_t *frame);

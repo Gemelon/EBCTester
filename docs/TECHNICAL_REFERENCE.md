@@ -547,6 +547,19 @@ block OTA or normal device startup. The tab supports folder listing, upload,
 download, empty-file/folder creation, rename/move and deletion of files or
 empty folders.
 
+SDMMC and SPI host transactions are monitored for timeouts, CRC errors, invalid
+responses and generic transfer failures. A runtime transfer error immediately
+marks the card unavailable and blocks new storage acquisitions. The current
+access retains the shared lock until its files are closed; only then can the
+background task unmount and reinitialize the card. Retry delays grow from 1 to
+30 seconds after unsuccessful attempts. The configured bus, clock and card
+contents are preserved; failed reads/writes and database transactions are not
+automatically replayed. SQLite can recover its rollback journal on the next
+database open, but interrupted writes still require backups and hardware checks.
+Initialization probe failures and filesystem-only errors such as a full card
+do not independently trigger runtime recovery. A filesystem-unregistration
+failure requires a device restart, avoiding reuse of a card freed by ESP-IDF.
+
 ## Battery test database
 
 `battery_database` creates `/sdcard/ebc_a20.db` when a card is mounted; if the
@@ -720,11 +733,41 @@ UARTs** (both 8O1):
 | UART | Use | TX | RX | Baud |
 | --- | --- | --- | --- | --- |
 | UART1 | Tester ("Prozessor") | 17 | 18 | 9600 |
-| UART2 | Dongle (PC software) | 8 | 9 | 9600 |
+| UART2 | Dongle (PC software) | 9 | 8 | 9600 |
+
+The original board routes dongle data from GPIO9 to J4 pin 6 and from J4 pin 5
+to GPIO8, opposite to the PCB net names `UART2_TX`/`UART2_RX`. Releases up to
+2.1.16 used TX 8/RX 9; in FactoryMode, a saved configuration with exactly these
+values is moved to TX 9/RX 8 on startup. MakerMode configurations are kept.
 
 The EBC-A20 uses 5 V TTL levels: connect it through a level shifter, the
-ESP32-S3 GPIOs are not 5 V tolerant. The dongle↔tester bridge is not
-implemented yet; UART2 is initialized and its input discarded.
+ESP32-S3 GPIOs are not 5 V tolerant. **Settings → EBC tester → Enable PC dongle
+bridge** saves the `tester/bridge` NVS flag (default off) for the next boot.
+When enabled, a raw bidirectional forwarding task replaces the local protocol
+task: no parsing, model selection requirement, local commands or recording.
+When disabled, UART2 input is discarded as before. End PC-controlled operations
+before restarting; the bridge does not monitor their state.
+
+In bridge mode, both UART drivers are installed with event queues and the
+forwarding task keeps a RAM ring log of the last 256 lines (32 bytes each,
+allocated only in bridge mode). Bytes start a new line on a direction change,
+a `0xFA` frame start, a gap above 30 ms or a full line. Lines carry the
+`esp_timer` time of their first byte and flags for receive errors (parity,
+framing, FIFO/buffer overflow or break on the receiving UART) and failed
+writes. `GET /api/tester/bridge/log?since=<seq>` (read authorization) returns
+up to 48 lines with `seq >= since`, `oldestSeq`, `nextSeq`, `more`, the UART
+pins and baud rates and per-direction counters. The newest line can still grow,
+so clients request again from its `seq`. The **Bridge log** tab is only listed
+while the bridge is active; it decodes 19-byte status frames and 10-byte
+commands including checksums and keeps up to 2000 lines in the browser.
+
+For diagnostics, the log response also contains `rxLevel` (current GPIO level of
+the tester and dongle RX pins: 1 high/idle, 0 low, -1 unknown). `POST
+/api/tester/bridge/test` with `{"action":"connect"|"disconnect"|"dongle"}`
+(write authorization, CSRF token) sends a connect or disconnect command frame to
+the tester or the ASCII line `EBCTester UART2 test\r\n` to the dongle. It returns
+409 while the bridge is inactive and 400 for unknown actions. Injected bytes are
+logged with flag `0x04` and are not added to the receive counters.
 
 - **Battery**: label, manufacturer, serial, manufacturing date, nominal
   capacity, notes; stored in NVS and optionally in the SQLite database.
