@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-set(PROJECT_VER "3.0.0")
+set(PROJECT_VER "3.0.1")
 
 # The engine is a Git submodule (see README, "Building").
 set(ENG_DIR "${CMAKE_CURRENT_LIST_DIR}/external/esp32-engine" CACHE PATH "Path to esp32-engine")

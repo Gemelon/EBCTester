@@ -19,6 +19,10 @@ CONFIG_ENG_WEB_MAX_SECTIONS=8
 # SQLite queries and JSON responses run in the HTTP server task.
 CONFIG_ENG_WEB_STACK_SIZE=16384
 
+# Maker mode for self-built devices (GPIO 47 decides on the first start;
+# pins on Administration -> Hardware). Off for now:
+# CONFIG_ENG_MAKER_MODE=y
+
 # Firmware updates: release channel of EBCTester 3 (EBCTester.json).
 # 2.x devices read firmware.json and never see version 3; the change of the
 # partition table needs a USB flash anyway.

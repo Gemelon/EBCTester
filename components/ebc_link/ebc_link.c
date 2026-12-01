@@ -22,6 +22,10 @@
 
 #define TESTER_UART UART_NUM_1
 #define DONGLE_UART UART_NUM_2
+
+static ebc_link_uart_t tester_uart = {.tx_gpio = -1, .rx_gpio = -1, .baud = 9600};
+static ebc_link_uart_t dongle_uart = {.tx_gpio = -1, .rx_gpio = -1, .baud = 9600};
+static bool dongle_ready;
 #define STATUS_FRAME_LENGTH 19
 #define COMMAND_FRAME_LENGTH 10
 #define FRAME_START 0xFA
@@ -402,7 +406,7 @@ size_t ebc_link_bridge_read(uint32_t since, ebc_bridge_log_entry_t *entries, siz
     memcpy(stats->counters, bridge_counters, sizeof(bridge_counters));
     xSemaphoreGive(bridge_lock);
     stats->now_us = esp_timer_get_time();
-    const int rx_gpio[2] = {CONFIG_EBC_TESTER_UART_RX_GPIO, CONFIG_EBC_DONGLE_UART_RX_GPIO};
+    const int rx_gpio[2] = {tester_uart.rx_gpio, dongle_ready ? dongle_uart.rx_gpio : -1};
     for (int i = 0; i < 2; ++i) {
         stats->rx_level[i] = rx_gpio[i] >= 0 ? (int8_t)gpio_get_level((gpio_num_t)rx_gpio[i]) : -1;
     }
@@ -491,7 +495,9 @@ static void link_task(void *arg)
             handle_frame(frame, now);
         }
 
-        uart_flush_input(DONGLE_UART);
+        if (dongle_ready) {
+            uart_flush_input(DONGLE_UART);
+        }
 
         bool lost = false;
         bool try_connect = false;
@@ -569,10 +575,24 @@ static esp_err_t configure_uart(uart_port_t port, int tx, int rx, int baud, Queu
     return ESP_OK;
 }
 
-esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
+esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge, const ebc_link_uart_t *tester,
+                        const ebc_link_uart_t *dongle)
 {
     if (lock != NULL || bridge_active) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (tester == NULL || tester->tx_gpio < 0 || tester->rx_gpio < 0) {
+        ESP_LOGE(TAG, "Tester UART pins are not set");
+        return ESP_ERR_INVALID_ARG;
+    }
+    const bool with_dongle = dongle != NULL && dongle->tx_gpio >= 0 && dongle->rx_gpio >= 0;
+    if (bridge && !with_dongle) {
+        ESP_LOGE(TAG, "The dongle bridge needs the dongle UART pins");
+        return ESP_ERR_INVALID_ARG;
+    }
+    tester_uart = *tester;
+    if (with_dongle) {
+        dongle_uart = *dongle;
     }
     if (link_listener != NULL) {
         listener = *link_listener;
@@ -584,13 +604,12 @@ esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
             return ESP_ERR_NO_MEM;
         }
     }
-    esp_err_t err = configure_uart(TESTER_UART, CONFIG_EBC_TESTER_UART_TX_GPIO,
-                                   CONFIG_EBC_TESTER_UART_RX_GPIO, CONFIG_EBC_TESTER_UART_BAUD,
+    esp_err_t err = configure_uart(TESTER_UART, tester_uart.tx_gpio, tester_uart.rx_gpio, tester_uart.baud,
                                    bridge ? &bridge_queues[EBC_BRIDGE_TESTER_TO_DONGLE] : NULL);
-    if (err == ESP_OK) {
-        err = configure_uart(DONGLE_UART, CONFIG_EBC_DONGLE_UART_TX_GPIO, CONFIG_EBC_DONGLE_UART_RX_GPIO,
-                             CONFIG_EBC_DONGLE_UART_BAUD,
+    if (err == ESP_OK && with_dongle) {
+        err = configure_uart(DONGLE_UART, dongle_uart.tx_gpio, dongle_uart.rx_gpio, dongle_uart.baud,
                              bridge ? &bridge_queues[EBC_BRIDGE_DONGLE_TO_TESTER] : NULL);
+        dongle_ready = err == ESP_OK;
     }
     if (err != ESP_OK) {
         return err;

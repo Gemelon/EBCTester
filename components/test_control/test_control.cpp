@@ -1072,7 +1072,10 @@ esp_err_t tester_start()
         };
         settings.bridge_enabled = eng_settings_get_bool(MODULE, "bridge");
         settings.bridge_active = settings.bridge_enabled;
-        err = ebc_link_init(&listener, settings.bridge_active);
+        ebc_link_uart_t tester_uart;
+        ebc_link_uart_t dongle_uart;
+        ebct_tester_uarts(&tester_uart, &dongle_uart);
+        err = ebc_link_init(&listener, settings.bridge_active, &tester_uart, &dongle_uart);
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Tester control start failed: %s", esp_err_to_name(err));
@@ -1135,6 +1138,8 @@ eng_module_t tester_module = {
     .describe = tester_describe,
     .can_disable = false,
     .off_by_default = false,
+    .hardware = true, /* UARTs: waits for the hardware setup in the maker mode */
+    .pins = ebct_tester_pins,
     .next_registered = nullptr,
     .state = ENG_MODULE_REGISTERED,
     .error = ESP_OK,

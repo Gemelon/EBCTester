@@ -26,8 +26,15 @@ Not yet published; installed by USB for testing.
   taken over.
 - New update file `EBCTester.json`. Version 2 devices keep reading
   `firmware.json` and are not offered version 3.
-- Known limitations: the Maker Settings page is gone (UART pins are build
-  options now); language files of version 2 (`fil.json`) cannot be used; the
+- Top bar with EBCTester logo, tester model and a dot that flashes for every
+  valid frame. LED list in Settings → Status LED: System, Tester or Off per
+  LED, LEDs can be added or removed.
+- Maker mode (engine): with `CONFIG_ENG_MAKER_MODE=y` GPIO 47 selects
+  factory or maker on the first start, as in version 2. Maker devices use no
+  GPIO until the pins (UARTs, SD card, LEDs, RTC) are entered on
+  Administration → Hardware and the configuration is active. Not yet enabled
+  in this build.
+- Known limitations: language files of version 2 (`fil.json`) cannot be used; the
   host tests in `tests/` still target version 2; the WebFlasher still installs
   version 2.
 

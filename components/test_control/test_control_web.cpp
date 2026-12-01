@@ -19,6 +19,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "test_control_internal.h"
+#include "tester_settings.h"
 #include "eng_web.h"
 
 extern const unsigned char battery_html_start[] asm("_binary_battery_html_start");
@@ -399,10 +400,11 @@ esp_err_t bridge_log_handler(httpd_req_t *req)
     cJSON *levels = cJSON_AddArrayToObject(root, "rxLevel");
     for (const int8_t level : stats.rx_level) cJSON_AddItemToArray(levels, cJSON_CreateNumber(level));
     cJSON *uarts = cJSON_AddObjectToObject(root, "uart");
-    add_uart(uarts, "tester", CONFIG_EBC_TESTER_UART_BAUD, CONFIG_EBC_TESTER_UART_TX_GPIO,
-             CONFIG_EBC_TESTER_UART_RX_GPIO);
-    add_uart(uarts, "dongle", CONFIG_EBC_DONGLE_UART_BAUD, CONFIG_EBC_DONGLE_UART_TX_GPIO,
-             CONFIG_EBC_DONGLE_UART_RX_GPIO);
+    ebc_link_uart_t tester_uart;
+    ebc_link_uart_t dongle_uart;
+    ebct_tester_uarts(&tester_uart, &dongle_uart);
+    add_uart(uarts, "tester", tester_uart.baud, tester_uart.tx_gpio, tester_uart.rx_gpio);
+    add_uart(uarts, "dongle", dongle_uart.baud, dongle_uart.tx_gpio, dongle_uart.rx_gpio);
     cJSON *counters = cJSON_AddArrayToObject(root, "counters");
     for (const ebc_bridge_counters_t &c : stats.counters) {
         cJSON *item = cJSON_CreateObject();
@@ -899,6 +901,8 @@ eng_module_t tester_web_module = {
     .describe = nullptr,
     .can_disable = false,
     .off_by_default = false,
+    .hardware = false,
+    .pins = nullptr,
     .next_registered = nullptr,
     .state = ENG_MODULE_REGISTERED,
     .error = ESP_OK,

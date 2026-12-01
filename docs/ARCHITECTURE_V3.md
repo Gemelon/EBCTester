@@ -51,9 +51,21 @@ tasks), `ebc_model`, `battery_database` (SQLite on the SD card),
   stored by `ebct_state` as files under `/flash/state/<group>/<key>`, written
   atomically through a temporary file and `rename`.
 - The resistance test stores its configuration with `ebct_state` as well.
-- UART pins and baud rates are Kconfig options (`EBCTester: UARTs`), not web
-  settings. The Maker Settings page of version 2 is gone; a self-built device
-  sets its pins in `sdkconfig.defaults` or with `idf.py menuconfig`.
+- UART pins and baud rates are hardware settings of the module `tester`
+  (`tester_tx`, `tester_rx`, `tester_baud`, `dongle_tx`, `dongle_rx`,
+  `dongle_baud`); the Kconfig options (`EBCTester: UARTs`) are their defaults.
+
+## Maker mode
+
+The engine's maker mode replaces the Maker Settings of version 2. It is off
+until `CONFIG_ENG_MAKER_MODE=y` is added to `sdkconfig.defaults`. Then
+GPIO 47 decides on the first start: driven high = original board (factory,
+board values), otherwise maker mode. In the maker mode nothing uses a GPIO
+(no UARTs, SD card, LEDs, RTC, Wi-Fi station, time server or update check)
+until the pins are entered on **Administration → Hardware** and
+"Configuration active" is saved. The module `tester` is a `hardware` module;
+its UART pins appear on that page together with the engine's SD, LED and I2C
+pins.
 
 ## SD card
 

@@ -3,5 +3,15 @@
   "Address": "Adresse",
   "EBCTester": "EBCTester",
   "EBCTester design": "EBCTester-Design",
-  "Local name (mDNS)": "Lokaler Name (mDNS)"
+  "Local name (mDNS)": "Lokaler Name (mDNS)",
+  "-1: no PC dongle connected.": "-1: kein PC-Dongle angeschlossen.",
+  "5 V TTL: use a level shifter.": "5-V-TTL: Pegelwandler verwenden.",
+  "8 data bits, odd parity, 1 stop bit.": "8 Datenbits, ungerade Parität, 1 Stoppbit.",
+  "Dongle UART2 RX GPIO": "Dongle-UART2-RX-GPIO",
+  "Dongle UART2 TX GPIO": "Dongle-UART2-TX-GPIO",
+  "Dongle UART2 baud rate": "Dongle-UART2-Baudrate",
+  "Tester UART1 RX GPIO": "Tester-UART1-RX-GPIO",
+  "Tester UART1 TX GPIO": "Tester-UART1-TX-GPIO",
+  "Tester UART1 baud rate": "Tester-UART1-Baudrate",
+  "EBC tester": "EBC-Tester"
 }

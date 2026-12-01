@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 menu "EBCTester: UARTs"
+    comment "Defaults; in the maker mode they are set on the Hardware page."
     comment "UART1: ESP32 <-> EBC battery tester (5 V TTL: use a level shifter)"
 
     config EBC_TESTER_UART_TX_GPIO
         int "Tester UART1 TX GPIO"
-        range 0 48
+        range -1 48
         default 10
 
     config EBC_TESTER_UART_RX_GPIO
         int "Tester UART1 RX GPIO"
-        range 0 48
+        range -1 48
         default 11
 
     config EBC_TESTER_UART_BAUD
@@ -25,12 +26,12 @@ menu "EBCTester: UARTs"
 
     config EBC_DONGLE_UART_TX_GPIO
         int "Dongle UART2 TX GPIO"
-        range 0 48
+        range -1 48
         default 9
 
     config EBC_DONGLE_UART_RX_GPIO
         int "Dongle UART2 RX GPIO"
-        range 0 48
+        range -1 48
         default 8
 
     config EBC_DONGLE_UART_BAUD
