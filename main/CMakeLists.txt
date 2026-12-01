@@ -1,13 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Thomas Stoll
 # SPDX-License-Identifier: Apache-2.0
+#
+# Module selection: every component listed in REQUIRES is built and its
+# engine modules are started in dependency order. See docs/ARCHITECTURE_V3.md.
 
 idf_component_register(
-    SRCS "led_settings.cpp" "led_policy.c" "main.c" "ebc_config_web.cpp" "rtc_clock.c" "ds3231_time.c"
-         "local_discovery.c"
+    SRCS "main.c" "ebct_glue.c" "ebct_mdns.c" "ebct_brand.c"
     INCLUDE_DIRS "."
-    REQUIRES device_app sd_card_manager battery_database battery_dashboard mariadb_sync
-             test_control ui_localization debug_log ha_mqtt ebc_config status_led ebc_link nvs_flash esp_timer esp_driver_i2c
-    EMBED_FILES "assets/maker_settings.html" "assets/maker_settings.js"
-                "assets/config_reset.html" "assets/config_reset.js"
-                "assets/led_settings.html" "assets/led_settings.js"
+    REQUIRES
+        # ESP32 Engine
+        eng_core eng_network eng_web eng_storage eng_storage_web
+        eng_i18n eng_i18n_storage eng_skins eng_skins_storage
+        eng_ota eng_ota_web eng_status_led eng_status_led_web eng_rtc eng_log
+        # EBCTester
+        test_control battery_dashboard ha_mqtt mariadb_sync ebc_link
+    PRIV_REQUIRES esp_timer esp_http_server espressif__mdns
+    EMBED_FILES "brand/brand_icon.png" "brand/brand_logo.png" "brand/ebct.css"
+    EMBED_TXTFILES "brand/ebctester.css" "i18n/ebct_de.json"
+    WHOLE_ARCHIVE
 )

@@ -98,3 +98,8 @@ CMakeUserConfig.cmake
 *.sqlite-journal
 *.uploading
 tests/.publication-*/
+
+# EBCTester 3 (ESP32 Engine)
+ota_publish.cmake
+dependencies.lock
+dist/

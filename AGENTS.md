@@ -12,36 +12,48 @@ Preserve explicitly requested UI translation catalogs, localization tests, and
 user-entered data in their intended languages. English is the base language and
 fallback. Preserve third-party license and copyright texts verbatim.
 
-## Release builds
+## Toolchain and architecture
 
-By default, finishing firmware changes includes compiling and publishing a
-testable release to the configured publication directory, unless the user
-explicitly requests otherwise. A validation-only app build is not sufficient.
+- ESP-IDF only (currently v6.0.1). No PlatformIO, no Arduino layer.
+- Version 3 is built on ESP32 Engine (submodule `external/esp32-engine`).
+  Read `docs/ARCHITECTURE_V3.md` and
+  `external/esp32-engine/docs/ARCHITECTURE.md` before changing or adding a
+  module. Engine module rules apply to every EBCTester module.
+- Settings only through `eng_settings_*`; run state through `ebct_state`.
+  Never call NVS directly.
+- Do not change files inside `external/esp32-engine` from this repository.
+  Engine changes are made in the engine repository and picked up by updating
+  the submodule.
+
+## Release builds
 
 Local builds must only prepare local firmware packages. Never upload firmware
 to the public update server from this workspace, including through SFTP or
-manual deployment commands. GitHub Actions exclusively handles public OTA
-deployment. Keep `EBCTESTER_SFTP_UPLOAD` disabled in local build configuration.
+manual deployment commands. GitHub Actions (`.github/workflows/firmware.yml`)
+exclusively handles public OTA deployment. For a local package use
+`cmake -DBUILD_DIR=build -DDESTINATION_DIR=<folder> -P
+external/esp32-engine/tools/publish_firmware.cmake`.
 
-Increment the build number in `PROJECT_VER` in `CMakeLists.txt` exactly once
-per new release, before its first compilation. Keep that number unchanged
-for subsequent builds, fixes, and publication retries until publication
-succeeds. Do not increment it for every build or failed attempt. Increment
-again only when preparing the next release after successful publication.
-Never overwrite an existing published version with different firmware bytes.
+Increment `PROJECT_VER` in `CMakeLists.txt` exactly once per new release,
+before its first compilation. Keep it unchanged for subsequent builds, fixes,
+and publication retries until publication succeeds. Never overwrite an
+existing published version with different firmware bytes.
 
-Run the full build including the configured publication target (normally
-`idf.py build`), not just `idf.py app`. Check the actual process exit code
-and publication output. Verify that the versioned BIN exists in the
-publication directory, matches the built image, and that the manifest
-references that version with the correct size and SHA256 before reporting
-success. If compilation or publication fails, fix the cause and retry with
-the same pending release number. Report unresolved failures explicitly.
-Do not flash hardware or start battery tests automatically.
+Before finishing a change: `idf.py build` without warnings and
+`python external/esp32-engine/tools/check_i18n.py --project .` without
+missing German texts. Do not flash hardware or start battery tests
+automatically.
 
-After each firmware version is successfully published, add a concise entry
-for that version to `CHANGELOG.md`. Include the release date and the most
-important user-visible changes, bug fixes, and any known limitations.
+After each firmware version is published, add a concise entry for that
+version to `CHANGELOG.md`. Include the release date and the most important
+user-visible changes, bug fixes, and any known limitations.
+
+## Git
+
+- Never commit `ota_publish.cmake`, `CMakeUserConfig.cmake`, `sdkconfig`,
+  build output, keys or other credentials.
+- Always show the commit message and file list and wait for confirmation
+  before committing; never force-push.
 
 ## MQTT / Home Assistant integration
 
@@ -50,8 +62,8 @@ remains the only source of truth; Home Assistant (HA) gets live values and
 control only, never a copy of the database.
 
 ### Structure
-- Implement as a separate, optional ESP-IDF component (own repository,
-  like `ota-suite`) on top of `esp-mqtt`.
+- Implement as a separate, optional ESP-IDF component and engine module
+  (`ha_mqtt`, module `mqtt`) on top of `esp-mqtt`.
 - EBCTester talks to it only through a few callbacks/interfaces. The MQTT
   component must not depend on EBCTester internals.
 - Disabled by default. Settings: broker host, port, username, password,

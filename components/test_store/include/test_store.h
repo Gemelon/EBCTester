@@ -78,7 +78,7 @@ struct ResistanceResult {
 constexpr size_t MAX_PLAN_STEPS = 10;
 
 const char *step_mode_name(uint8_t mode);
-/* Checks ranges and cycle placement; returns a German error text or an empty string. */
+/* Checks ranges and cycle placement; returns an English error text or an empty string. */
 std::string validate_plan(const std::vector<PlanStep> &steps);
 std::string plan_to_definition(const std::vector<PlanStep> &steps);
 bool plan_from_definition(const std::string &definition, std::vector<PlanStep> &steps);
@@ -104,4 +104,5 @@ RecorderStatus recorder_status();
 
 } // namespace test_store
 
-extern "C" esp_err_t test_store_init(void);
+/* `device_id` is stored with plans and test runs (setting tester.device_id). */
+extern "C" esp_err_t test_store_init(const char *device_id);

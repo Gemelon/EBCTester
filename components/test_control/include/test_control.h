@@ -14,8 +14,9 @@ extern "C" {
 typedef void (*test_control_persisted_sample_callback_t)(float voltage_v, float current_a,
                                                           float capacity_ah);
 
-/* Starts the EBC link, the test recorder and the Battery/Manual/Automatic web tabs. */
-esp_err_t test_control_init(void);
+/* The engine module "tester" (test_control.cpp) starts the EBC link, the
+ * database and the test recorder; "tester_web" (test_control_web.cpp) adds
+ * the web pages. Other modules use the functions below. */
 bool test_control_configuration_busy(void);
 bool test_control_automatic_operation_running(void);
 void test_control_set_persisted_sample_callback(

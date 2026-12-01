@@ -15,7 +15,8 @@
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "web_interface.h"
+#include "eng_core.h"
+#include "eng_web.h"
 
 extern const unsigned char dashboard_html_start[] asm("_binary_dashboard_html_start");
 extern const unsigned char dashboard_html_end[] asm("_binary_dashboard_html_end");
@@ -23,12 +24,6 @@ extern const unsigned char dashboard_js_start[] asm("_binary_dashboard_js_start"
 extern const unsigned char dashboard_js_end[] asm("_binary_dashboard_js_end");
 extern const unsigned char chart_js_start[] asm("_binary_chart_umd_js_start");
 extern const unsigned char chart_js_end[] asm("_binary_chart_umd_js_end");
-extern const unsigned char brand_logo_start[] asm("_binary_brand_logo_png_start");
-extern const unsigned char brand_logo_end[] asm("_binary_brand_logo_png_end");
-extern const unsigned char brand_icon_start[] asm("_binary_brand_icon_png_start");
-extern const unsigned char brand_icon_end[] asm("_binary_brand_icon_png_end");
-extern const unsigned char favicon_start[] asm("_binary_favicon_ico_start");
-extern const unsigned char favicon_end[] asm("_binary_favicon_ico_end");
 
 static const char *TAG = "dashboard";
 esp_err_t run_management_init();
@@ -52,9 +47,7 @@ void common_headers(httpd_req_t *req)
 esp_err_t send_error(httpd_req_t *req, const char *status, const char *message)
 {
     common_headers(req);
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    return httpd_resp_sendstr(req, message);
+    return eng_web_send_error(req, status, message);
 }
 
 esp_err_t send_database_error(httpd_req_t *req, esp_err_t err)
@@ -408,9 +401,6 @@ esp_err_t measurement_operation(sqlite3 *database, void *context)
 
 esp_err_t chart_library_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     httpd_resp_set_hdr(req, "Cache-Control", "private, max-age=86400");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_type(req, "application/javascript; charset=utf-8");
@@ -418,38 +408,8 @@ esp_err_t chart_library_handler(httpd_req_t *req)
                            chart_js_end - chart_js_start);
 }
 
-esp_err_t send_branding_image(httpd_req_t *req, const unsigned char *start,
-                              const unsigned char *end, const char *content_type)
-{
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
-    httpd_resp_set_hdr(req, "Cache-Control", "private, max-age=86400");
-    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
-    httpd_resp_set_type(req, content_type);
-    return httpd_resp_send(req, reinterpret_cast<const char *>(start), end - start);
-}
-
-esp_err_t brand_logo_handler(httpd_req_t *req)
-{
-    return send_branding_image(req, brand_logo_start, brand_logo_end, "image/png");
-}
-
-esp_err_t brand_icon_handler(httpd_req_t *req)
-{
-    return send_branding_image(req, brand_icon_start, brand_icon_end, "image/png");
-}
-
-esp_err_t favicon_handler(httpd_req_t *req)
-{
-    return send_branding_image(req, favicon_start, favicon_end, "image/x-icon");
-}
-
 esp_err_t runs_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     cJSON *root = cJSON_CreateObject();
     if (root == NULL) {
         return send_database_error(req, ESP_ERR_NO_MEM);
@@ -464,9 +424,6 @@ esp_err_t runs_handler(httpd_req_t *req)
 
 esp_err_t run_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     char run_id[RUN_ID_MAX];
     if (!read_run_id(req, run_id)) {
         return ESP_OK;
@@ -486,9 +443,6 @@ esp_err_t run_handler(httpd_req_t *req)
 
 esp_err_t measurements_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     char run_id[RUN_ID_MAX];
     if (!read_run_id(req, run_id)) {
         return ESP_OK;
@@ -520,33 +474,52 @@ esp_err_t measurements_handler(httpd_req_t *req)
     return err == ESP_OK ? ESP_OK : send_database_error(req, err);
 }
 
-const httpd_uri_t routes[] = {
-    {.uri = "/ui/dashboard/chart.js", .method = HTTP_GET, .handler = chart_library_handler, .user_ctx = NULL},
-    {.uri = "/ui/dashboard/brand-logo.png", .method = HTTP_GET, .handler = brand_logo_handler, .user_ctx = NULL},
-    {.uri = "/ui/dashboard/brand-icon.png", .method = HTTP_GET, .handler = brand_icon_handler, .user_ctx = NULL},
-    {.uri = "/ui/dashboard/favicon.ico", .method = HTTP_GET, .handler = favicon_handler, .user_ctx = NULL},
-    {.uri = "/api/db/runs", .method = HTTP_GET, .handler = runs_handler, .user_ctx = NULL},
-    {.uri = "/api/db/run", .method = HTTP_GET, .handler = run_handler, .user_ctx = NULL},
-    {.uri = "/api/db/measurements", .method = HTTP_GET, .handler = measurements_handler, .user_ctx = NULL},
+#define ROUTE(path, fn) {.uri = (path), .method = HTTP_GET, .handler = (fn), .access = ENG_WEB_ACCESS_PROTECTED, .user_ctx = NULL}
+
+const eng_web_route_t routes[] = {
+    ROUTE("/ui/dashboard/chart.js", chart_library_handler),
+    ROUTE("/api/db/runs", runs_handler),
+    ROUTE("/api/db/run", run_handler),
+    ROUTE("/api/db/measurements", measurements_handler),
 };
 
-web_interface_extension_t extension = {};
+eng_web_page_t page = {
+    .id = "dashboard", .title = "Dashboard", .placement = ENG_WEB_PLACEMENT_TAB, .order = 10,
+    .html = dashboard_html_start, .html_len = 0, .js = dashboard_js_start, .js_len = 0,
+    .section = "tester", .settings_group = NULL, .advanced = false,
+};
+
+esp_err_t dashboard_init()
+{
+    page.html_len = static_cast<size_t>(dashboard_html_end - dashboard_html_start);
+    page.js_len = static_cast<size_t>(dashboard_js_end - dashboard_js_start);
+    esp_err_t err = eng_web_register_page(&page);
+    for (size_t i = 0; err == ESP_OK && i < sizeof(routes) / sizeof(routes[0]); ++i) {
+        err = eng_web_register_route(&routes[i]);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot register dashboard: %s", esp_err_to_name(err));
+        return err;
+    }
+    return run_management_init();
+}
+
+const char *const dashboard_deps[] = {"web", "tester_web", NULL};
+
+eng_module_t dashboard_module = {
+    .name = "dashboard",
+    .title = "Dashboard and test runs",
+    .depends = dashboard_deps,
+    .init = dashboard_init,
+    .start = NULL,
+    .stop = NULL,
+    .describe = NULL,
+    .can_disable = false,
+    .off_by_default = false,
+    .next_registered = NULL,
+    .state = ENG_MODULE_REGISTERED,
+    .error = ESP_OK,
+};
+ENG_MODULE_REGISTER(dashboard_module);
 
 } // namespace
-
-esp_err_t battery_dashboard_init(void)
-{
-    extension.id = "dashboard";
-    extension.label = "Measurements";
-    extension.content = dashboard_html_start;
-    extension.content_size = (size_t)(dashboard_html_end - dashboard_html_start);
-    extension.script = dashboard_js_start;
-    extension.script_size = (size_t)(dashboard_js_end - dashboard_js_start);
-    extension.routes = routes;
-    extension.route_count = sizeof(routes) / sizeof(routes[0]);
-    esp_err_t err = web_interface_register_extension(&extension);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Cannot register dashboard UI: %s", esp_err_to_name(err));
-    }
-    return err == ESP_OK ? run_management_init() : err;
-}

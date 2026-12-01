@@ -56,6 +56,8 @@ esp_err_t request(uint32_t command);
 esp_err_t request_schema_migration(const std::string &user, const std::string &password);
 esp_err_t disable_after_migration_declined();
 esp_err_t start_worker();
+/* Reloads the settings after a change in eng_settings. */
+void settings_changed();
 esp_err_t register_web_extension();
 
 } // namespace mariadb_sync

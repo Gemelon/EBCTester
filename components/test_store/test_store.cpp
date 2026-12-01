@@ -14,7 +14,7 @@
 #include <mutex>
 
 #include "battery_database.h"
-#include "ebc_config.h"
+#include "eng_core.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -26,7 +26,7 @@ namespace test_store {
 namespace {
 
 const char *TAG = "test_store";
-char DEVICE_ID[EBC_CONFIG_DEVICE_ID_MAX];
+char DEVICE_ID[65];
 constexpr time_t VALID_TIME_THRESHOLD = 1700000000;
 constexpr TickType_t SYNC_TIMEOUT = pdMS_TO_TICKS(8000);
 constexpr TickType_t WRITER_TIMEOUT = pdMS_TO_TICKS(15000);
@@ -705,7 +705,7 @@ void writer_task(void *)
         recorder.samples_written += batch.written;
         if (err != ESP_OK) {
             recorder.failed = true;
-            recorder.error = batch.error.empty() ? "Schreibfehler" : batch.error;
+            recorder.error = batch.error.empty() ? "Write error" : batch.error;
         }
         size_t pending = 0;
         for (const Event &event : queue) {
@@ -788,7 +788,7 @@ std::string validate_plan(const std::vector<PlanStep> &steps)
                 return row + "Only one cycle step is allowed.";
             }
             if (step.p3 < 1 || step.p3 > 239) {
-                return row + "Durchlaeufe 1-239.";
+                return row + "Passes 1-239.";
             }
             cycle_seen = true;
             break;
@@ -1036,16 +1036,16 @@ RecorderStatus recorder_status()
 
 } // namespace test_store
 
-extern "C" esp_err_t test_store_init(void)
+extern "C" esp_err_t test_store_init(const char *device_id)
 {
     using namespace test_store;
-    if (!ebc_config_is_active()) return ESP_ERR_INVALID_STATE;
-    memcpy(DEVICE_ID, ebc_config_get()->tester.device_id, sizeof(DEVICE_ID));
+    if (device_id == nullptr || device_id[0] == '\0') return ESP_ERR_INVALID_ARG;
+    strlcpy(DEVICE_ID, device_id, sizeof(DEVICE_ID));
     if (writer_task_handle != nullptr) {
         return ESP_ERR_INVALID_STATE;
     }
     queue.reserve(64);
-    if (xTaskCreate(writer_task, "test_store", 12288, nullptr, 3, &writer_task_handle) != pdPASS) {
+    if (eng_task_create(writer_task, "test_store", 12288, nullptr, 3, &writer_task_handle) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

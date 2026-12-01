@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Thomas Stoll
+# SPDX-License-Identifier: Apache-2.0
+#
+# Update server for tools/publish_firmware.cmake. Copy to ota_publish.cmake
+# (not committed) and fill in. The SSH key stays in your user folder.
+
+set(OTA_SFTP_HOST "sftp.example.org")
+set(OTA_SFTP_USER "user")
+# set(OTA_SFTP_PORT 22)
+
+# Folder of the web site on the server (as shown by -DACTION=list).
+set(OTA_SFTP_DIR "/httpdocs")
+
+# Web address of that folder; used to check the upload.
+set(OTA_PUBLIC_URL "https://updates.example.org")
+
+# Private key; without this line sftp uses your default key (~/.ssh/id_*).
+# set(OTA_SFTP_KEY "~/.ssh/ota_deploy_key")

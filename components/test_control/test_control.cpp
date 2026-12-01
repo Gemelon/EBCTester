@@ -4,28 +4,32 @@
 
 #include "test_control.h"
 #include "test_control_internal.h"
+#include "tester_settings.h"
 #include "battery_deletion.h"
 #include "battery_database.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <atomic>
 #include <mutex>
 
 #include "cJSON.h"
 #include "ebc_link.h"
-#include "ebc_config.h"
+#include "ebct_state.h"
+#include "eng_core.h"
 #include "ebc_model.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "nvs.h"
 #include "sdkconfig.h"
 
 namespace test_control {
 namespace {
 
 const char *TAG = "test_control";
-constexpr char NVS_NAMESPACE[] = "tester";
+constexpr char STATE_GROUP[] = "tester";
+constexpr char MODULE[] = "tester";
 constexpr uint8_t MANUAL_BLOB_VERSION = 1;
 constexpr int64_t STEP_START_TIMEOUT_US = 10 * 1000 * 1000;
 constexpr time_t VALID_TIME_THRESHOLD = 1700000000;
@@ -81,11 +85,27 @@ uint16_t hundredths(float value)
     return static_cast<uint16_t>(lroundf(value * 100.0f));
 }
 
-/* ---------- NVS persistence ---------- */
+/* ---------- Persistence ----------
+ * Run-time state (selections, setpoints, a running plan) lives in internal
+ * memory through ebct_state; user settings (bridge, averaging, device ID)
+ * go through eng_settings. */
 
-esp_err_t open_nvs(nvs_open_mode_t mode, nvs_handle_t *handle)
+esp_err_t save_u8(const char *key, uint8_t value)
 {
-    return nvs_open(NVS_NAMESPACE, mode, handle);
+    const esp_err_t err = ebct_state_write(STATE_GROUP, key, &value, sizeof(value));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Cannot store %s: %s", key, esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t save_str(const char *key, const std::string &value)
+{
+    const esp_err_t err = ebct_state_write_str(STATE_GROUP, key, value.c_str());
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Cannot store %s: %s", key, esp_err_to_name(err));
+    }
+    return err;
 }
 
 std::string battery_to_json(const test_store::Battery &battery)
@@ -96,7 +116,9 @@ std::string battery_to_json(const test_store::Battery &battery)
     cJSON_AddStringToObject(root, "serial", battery.serial_number.c_str());
     cJSON_AddStringToObject(root, "date", battery.manufactured_on.c_str());
     cJSON_AddStringToObject(root, "notes", battery.notes.c_str());
-    cJSON_AddNumberToObject(root, "capacity", battery.nominal_capacity_ah);
+    char capacity[24]; /* shortest decimal form: 2.5f stays 2.5 */
+    snprintf(capacity, sizeof(capacity), "%.7g", static_cast<double>(battery.nominal_capacity_ah));
+    cJSON_AddNumberToObject(root, "capacity", strtod(capacity, nullptr));
     char *text = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     std::string json = text != nullptr ? text : "{}";
@@ -128,64 +150,21 @@ void battery_from_json(const char *text, test_store::Battery &battery)
     cJSON_Delete(root);
 }
 
-std::string read_nvs_string(nvs_handle_t handle, const char *key)
+std::string read_state_string(const char *key)
 {
-    size_t length = 0;
-    if (nvs_get_str(handle, key, nullptr, &length) != ESP_OK || length == 0 || length > 2048) {
+    char *text = nullptr;
+    if (ebct_state_read_str(STATE_GROUP, key, 2048, &text) != ESP_OK) {
         return "";
     }
-    std::string value(length, '\0');
-    if (nvs_get_str(handle, key, value.data(), &length) != ESP_OK) {
-        return "";
-    }
-    value.resize(length - 1);
+    std::string value = text;
+    free(text);
     return value;
 }
 
 void save_run_state()
 {
-    nvs_handle_t handle;
-    if (open_nvs(NVS_READWRITE, &handle) != ESP_OK) {
-        return;
-    }
     const StoredRun run = {static_cast<uint8_t>(plan_status.state), plan_status.step_index, plan_status.cycle_pass};
-    if (nvs_set_blob(handle, "run", &run, sizeof(run)) == ESP_OK) {
-        nvs_commit(handle);
-    }
-    nvs_close(handle);
-}
-
-template <typename Writer> esp_err_t save_setting(Writer writer)
-{
-    nvs_handle_t handle;
-    esp_err_t err = open_nvs(NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = writer(handle);
-        if (err == ESP_OK) {
-            err = nvs_commit(handle);
-        }
-        nvs_close(handle);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Cannot store tester setting: %s", esp_err_to_name(err));
-    }
-    return err;
-}
-
-esp_err_t read_bridge_setting(bool &enabled)
-{
-    nvs_handle_t handle;
-    uint8_t value = 0;
-    esp_err_t err = open_nvs(NVS_READONLY, &handle);
-    if (err == ESP_OK) {
-        err = nvs_get_u8(handle, "bridge", &value);
-        nvs_close(handle);
-    }
-    if (err == ESP_ERR_NVS_NOT_FOUND) value = 0;
-    else if (err != ESP_OK) return err;
-    if (value > 1) return ESP_ERR_INVALID_ARG;
-    enabled = value != 0;
-    return ESP_OK;
+    ebct_state_write(STATE_GROUP, "run", &run, sizeof(run));
 }
 
 /* Load tester selections on first use after the shared NVS initialization. */
@@ -194,48 +173,38 @@ void ensure_settings_loaded()
     if (settings_loaded) {
         return;
     }
-    nvs_handle_t handle;
-    const esp_err_t err = open_nvs(NVS_READONLY, &handle);
-    if (err == ESP_ERR_NVS_NOT_INITIALIZED) {
-        return;
-    }
     settings_loaded = true;
-    if (err == ESP_OK) {
-        StoredManual manual = {};
-        size_t size = sizeof(manual);
-        if (nvs_get_blob(handle, "manual", &manual, &size) == ESP_OK && size == sizeof(manual) &&
-            manual.version == MANUAL_BLOB_VERSION) {
-            settings.manual = manual.settings;
-        }
-        uint8_t auto_connect = 0;
-        if (nvs_get_u8(handle, "auto", &auto_connect) == ESP_OK) {
-            settings.auto_connect = auto_connect != 0;
-        }
-        uint8_t model = 0;
-        const esp_err_t model_err = nvs_get_u8(handle, "model", &model);
-        ebc_model_limits_t limits;
-        ebc_model_get_limits(model, &limits);
-        if (model_err == ESP_OK && limits.known && limits.enabled) {
-            settings.model = model;
-        } else if (model_err != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "Stored tester model is invalid or unreadable; select a tester in Settings");
-        }
-        const std::string battery = read_nvs_string(handle, "battery");
-        if (!battery.empty()) {
-            battery_from_json(battery.c_str(), settings.battery);
-        }
-        settings.plan.name = read_nvs_string(handle, "plan_name");
-        if (!test_store::plan_from_definition(read_nvs_string(handle, "plan"), settings.plan.steps)) {
-            ESP_LOGW(TAG, "Stored test plan is invalid and was ignored");
-        }
-        StoredRun run = {};
-        size = sizeof(run);
-        if (nvs_get_blob(handle, "run", &run, &size) == ESP_OK && size == sizeof(run) && run.state <= 4) {
-            plan_status.state = static_cast<RunState>(run.state);
-            plan_status.step_index = run.step_index;
-            plan_status.cycle_pass = run.cycle_pass > 0 ? run.cycle_pass : 1;
-        }
-        nvs_close(handle);
+    StoredManual manual = {};
+    if (ebct_state_read(STATE_GROUP, "manual", &manual, sizeof(manual)) == ESP_OK &&
+        manual.version == MANUAL_BLOB_VERSION) {
+        settings.manual = manual.settings;
+    }
+    uint8_t auto_connect = 0;
+    if (ebct_state_read(STATE_GROUP, "auto", &auto_connect, sizeof(auto_connect)) == ESP_OK) {
+        settings.auto_connect = auto_connect != 0;
+    }
+    uint8_t model = 0;
+    const esp_err_t model_err = ebct_state_read(STATE_GROUP, "model", &model, sizeof(model));
+    ebc_model_limits_t limits;
+    ebc_model_get_limits(model, &limits);
+    if (model_err == ESP_OK && limits.known && limits.enabled) {
+        settings.model = model;
+    } else if (model_err != ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "Stored tester model is invalid or unreadable; select a tester in Settings");
+    }
+    const std::string battery = read_state_string("battery");
+    if (!battery.empty()) {
+        battery_from_json(battery.c_str(), settings.battery);
+    }
+    settings.plan.name = read_state_string("plan_name");
+    if (!test_store::plan_from_definition(read_state_string("plan"), settings.plan.steps)) {
+        ESP_LOGW(TAG, "Stored test plan is invalid and was ignored");
+    }
+    StoredRun run = {};
+    if (ebct_state_read(STATE_GROUP, "run", &run, sizeof(run)) == ESP_OK && run.state <= 4) {
+        plan_status.state = static_cast<RunState>(run.state);
+        plan_status.step_index = run.step_index;
+        plan_status.cycle_pass = run.cycle_pass > 0 ? run.cycle_pass : 1;
     }
     if (plan_status.state == RunState::Running) {
         plan_status.state = RunState::Interrupted;
@@ -252,7 +221,7 @@ void ensure_settings_loaded()
 void save_manual()
 {
     const StoredManual manual = {MANUAL_BLOB_VERSION, settings.manual};
-    save_setting([&](nvs_handle_t handle) { return nvs_set_blob(handle, "manual", &manual, sizeof(manual)); });
+    ebct_state_write(STATE_GROUP, "manual", &manual, sizeof(manual));
 }
 
 /* ---------- Recording ---------- */
@@ -721,7 +690,7 @@ std::string set_auto_connect(bool enabled)
     }
     settings.auto_connect = enabled;
     ebc_link_set_auto_connect(enabled);
-    save_setting([&](nvs_handle_t handle) { return nvs_set_u8(handle, "auto", enabled ? 1 : 0); });
+    save_u8("auto", enabled ? 1 : 0);
     return "";
 }
 
@@ -732,7 +701,7 @@ std::string set_bridge(bool enabled)
     if (capturing || test_control_configuration_busy()) {
         return "Stop the operation and finish recording before changing bridge mode.";
     }
-    if (save_setting([&](nvs_handle_t h) { return nvs_set_u8(h, "bridge", enabled); }) != ESP_OK) {
+    if (eng_settings_set_bool(MODULE, "bridge", enabled) != ESP_OK) {
         return "Could not save dongle bridge setting.";
     }
     settings.bridge_enabled = enabled;
@@ -754,15 +723,7 @@ std::string set_model(uint8_t model)
     if (controls_busy() || capturing || test_store::recorder_status().active) {
         return "The tester model cannot be changed during an operation, plan, or recording.";
     }
-    nvs_handle_t handle;
-    esp_err_t err = open_nvs(NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_u8(handle, "model", model);
-        if (err == ESP_OK) {
-            err = nvs_commit(handle);
-        }
-        nvs_close(handle);
-    }
+    const esp_err_t err = save_u8("model", model);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Cannot store tester model: %s", esp_err_to_name(err));
         return "Could not save tester model.";
@@ -795,7 +756,7 @@ std::string disconnect()
         return "Disconnecting is locked during an operation. Please stop it first.";
     }
     settings.auto_connect = false;
-    save_setting([&](nvs_handle_t handle) { return nvs_set_u8(handle, "auto", 0); });
+    save_u8("auto", 0);
     return ebc_link_disconnect() == ESP_OK ? "" : "Disconnect failed.";
 }
 
@@ -822,9 +783,12 @@ std::string start_charge(float current_a, float voltage_v, float cutoff_a)
         !in_range(cutoff_a, 0.01f, limits.max_charge_current_a) || cutoff_a > current_a ||
         !has_hundredth_precision(current_a) || !has_hundredth_precision(voltage_v) ||
         !has_hundredth_precision(cutoff_a)) {
-        return "Charge current/cutoff must be 0.01 A or more and no greater than the requested current or " +
-               std::string(limits.name) + " limit; charge voltage must be 0.01–" +
-               std::to_string(limits.max_charge_voltage_v) + " V.";
+        char text[200];
+        snprintf(text, sizeof(text),
+                 "Charge current/cutoff must be 0.01 A or more and no greater than the requested current or %s "
+                 "limit; charge voltage must be 0.01–%.2f V.",
+                 limits.name, static_cast<double>(limits.max_charge_voltage_v));
+        return text;
     }
     std::string error = check_manual_allowed();
     if (error.empty()) {
@@ -903,7 +867,7 @@ std::string set_battery(const test_store::Battery &battery)
     }
     settings.battery = battery;
     const std::string json = battery_to_json(battery);
-    save_setting([&](nvs_handle_t handle) { return nvs_set_str(handle, "battery", json.c_str()); });
+    save_str("battery", json);
     return "";
 }
 
@@ -937,13 +901,7 @@ std::string delete_battery(const std::string &label)
     if (err != ESP_OK) return "Could not delete battery from the SD database.";
 
     settings.battery = {};
-    nvs_handle_t handle;
-    esp_err_t stored = open_nvs(NVS_READWRITE, &handle);
-    if (stored == ESP_OK) {
-        stored = nvs_set_str(handle, "battery", "{}");
-        if (stored == ESP_OK) stored = nvs_commit(handle);
-        nvs_close(handle);
-    }
+    const esp_err_t stored = save_str("battery", "{}");
     if (stored != ESP_OK) {
         ESP_LOGE(TAG, "Battery deleted but selection persistence failed: %s", esp_err_to_name(stored));
         return "Battery deleted, but clearing the saved selection failed. Apply an empty battery before restarting.";
@@ -1013,10 +971,9 @@ std::string set_plan(const test_store::Plan &plan)
     }
     settings.plan = plan;
     const std::string definition = test_store::plan_to_definition(plan.steps);
-    save_setting([&](nvs_handle_t handle) {
-        esp_err_t err = nvs_set_str(handle, "plan_name", plan.name.c_str());
-        return err == ESP_OK ? nvs_set_str(handle, "plan", definition.c_str()) : err;
-    });
+    if (save_str("plan_name", plan.name) == ESP_OK) {
+        save_str("plan", definition);
+    }
     return "";
 }
 
@@ -1088,40 +1045,104 @@ std::string reset_plan()
 
 } // namespace test_control
 
-extern "C" esp_err_t test_control_init(void)
+namespace test_control {
+namespace {
+
+esp_err_t tester_init()
 {
-    using namespace test_control;
-    if (!ebc_config_is_active()) {
-        ESP_LOGW(TAG, "Tester control disabled: device configuration is inactive");
-        return ESP_ERR_INVALID_STATE;
+    return eng_settings_register(MODULE, ebct_tester_settings, ebct_tester_settings_count);
+}
+
+esp_err_t tester_start()
+{
+    averaging_length = eng_settings_get_int(MODULE, "averaging");
+    char device_id[65];
+    eng_settings_get_str(MODULE, "device_id", device_id, sizeof(device_id));
+    esp_err_t err = battery_database_init();
+    if (err == ESP_OK) {
+        err = test_store_init(device_id);
     }
-    averaging_length = ebc_config_get()->tester.averaging_length;
-    esp_err_t err = test_store_init();
     if (err == ESP_OK) {
         test_store::set_sample_written_callback(dispatch_persisted_sample);
-    }
-    if (err == ESP_OK) {
         const ebc_link_listener_t listener = {
             .on_frame = on_frame,
             .on_connection_lost = on_connection_lost,
             .on_tick = on_tick,
             .context = nullptr,
         };
-        err = read_bridge_setting(settings.bridge_enabled);
-        if (err == ESP_OK) {
-            settings.bridge_active = settings.bridge_enabled;
-            err = ebc_link_init(&listener, settings.bridge_active);
-        }
-    }
-    if (err == ESP_OK) {
-        err = register_web_extensions();
+        settings.bridge_enabled = eng_settings_get_bool(MODULE, "bridge");
+        settings.bridge_active = settings.bridge_enabled;
+        err = ebc_link_init(&listener, settings.bridge_active);
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Tester control start failed: %s", esp_err_to_name(err));
+        return err;
     }
-    initialized = err == ESP_OK;
+    {
+        std::lock_guard<std::recursive_mutex> guard(state_mutex);
+        ensure_settings_loaded();
+    }
+    initialized = true;
+    return ESP_OK;
+}
+
+void on_setting_changed(void *, esp_event_base_t, int32_t, void *data)
+{
+    const auto *changed = static_cast<const eng_event_setting_t *>(data);
+    if (std::strcmp(changed->module, MODULE) == 0 && std::strcmp(changed->key, "averaging") == 0) {
+        std::lock_guard<std::recursive_mutex> guard(state_mutex);
+        averaging_length = eng_settings_get_int(MODULE, "averaging");
+    }
+}
+
+void tester_describe(eng_status_t *status)
+{
+    ebc_link_status_t link;
+    ebc_link_get_status(&link);
+    if (settings.bridge_active) {
+        eng_status_add(status, "Mode", "%s", "bridge");
+        return;
+    }
+    eng_status_add(status, "Tester", "%s", link.has_model && link.model_name ? link.model_name : "-");
+    eng_status_add(status, "Connection", "%s", link.connected ? "connected" : "disconnected");
+    if (link.has_frame) {
+        eng_status_add(status, "Voltage", "%.3f V", link.frame.voltage_v);
+        eng_status_add(status, "Current", "%.2f A", link.frame.current_a);
+    }
+    eng_status_add(status, "Frames", "%lu / %lu", (unsigned long)link.frames_ok, (unsigned long)link.frames_bad);
+    eng_status_add(status, "Test plan", "%s", run_state_name(plan_status.state));
+    eng_status_add(status, "Database", "%s", battery_database_is_ready() ? "ready" : "unavailable");
+}
+
+esp_err_t tester_start_with_events()
+{
+    const esp_err_t err = tester_start();
+    if (err == ESP_OK) {
+        esp_event_handler_register(ENG_EVENT, ENG_EVENT_SETTING_CHANGED, on_setting_changed, nullptr);
+    }
     return err;
 }
+
+const char *const tester_deps[] = {"storage", nullptr};
+
+eng_module_t tester_module = {
+    .name = "tester",
+    .title = "EBC tester",
+    .depends = tester_deps,
+    .init = tester_init,
+    .start = tester_start_with_events,
+    .stop = nullptr,
+    .describe = tester_describe,
+    .can_disable = false,
+    .off_by_default = false,
+    .next_registered = nullptr,
+    .state = ENG_MODULE_REGISTERED,
+    .error = ESP_OK,
+};
+ENG_MODULE_REGISTER(tester_module);
+
+} // namespace
+} // namespace test_control
 
 extern "C" bool test_control_configuration_busy(void)
 {

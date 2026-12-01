@@ -3,6 +3,34 @@
 
 # Changelog
 
+## [3.0.0] - unreleased
+
+New firmware line built on [ESP32 Engine](https://github.com/Gemelon/ESP32-Engine).
+Not yet published; installed by USB for testing.
+
+- Wi-Fi, login, settings, SD card and internal storage, file manager,
+  updates, languages, skins, status LED, RTC and log now come from the engine.
+  The web interface uses the engine layout with the sections Tester and
+  Administration.
+- All tester pages (Dashboard, Test runs, Battery, Manual, Automatic,
+  Resistance, Bridge log) are rewritten for the engine. German is a built-in
+  translation; English is the base language.
+- Tester, MQTT and MariaDB settings are on the engine settings page. MQTT and
+  MariaDB are optional modules, off by default, and can be switched on in
+  Administration.
+- Run state (modes, selected battery, plans) is kept in internal storage and
+  survives a restart.
+- Updates are refused while a test or recording runs.
+- New partition table (two 4 MB app slots, LittleFS). The first installation
+  needs `idf.py erase-flash` and a USB flash; settings of version 2 are not
+  taken over.
+- New update file `EBCTester.json`. Version 2 devices keep reading
+  `firmware.json` and are not offered version 3.
+- Known limitations: the Maker Settings page is gone (UART pins are build
+  options now); language files of version 2 (`fil.json`) cannot be used; the
+  host tests in `tests/` still target version 2; the WebFlasher still installs
+  version 2.
+
 ## [2.1.17] - 2026-11-30
 
 - Swapped the PC dongle UART pins: EBCTester now sends to the dongle on GPIO9

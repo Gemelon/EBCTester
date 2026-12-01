@@ -1,0 +1,13 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<h3 data-t>Connection</h3>
+<dl class="facts ebct-narrow">
+  <dt data-t>State</dt><dd><span class="badge" data-field="state">–</span></dd>
+  <dt data-t>Message</dt><dd data-field="text">–</dd>
+</dl>
+<p></p>
+<div class="actions">
+  <button class="btn" type="button" data-action="test" data-t>Test connection</button>
+</div>
+<p class="muted" data-t>MQTT is unencrypted. Use a dedicated broker user with restricted topic permissions. Measurements are published when the recorder stores one; Home Assistant finds the device by MQTT discovery.</p>

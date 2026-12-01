@@ -5,7 +5,7 @@
 #include "run_management.h"
 #include "battery_database.h"
 #include "test_store.h"
-#include "web_interface.h"
+#include "eng_web.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include <cstring>
@@ -26,9 +26,13 @@ esp_err_t reply(httpd_req_t *req, const char *status, const char *message)
     if (strcmp(status, "200 OK") != 0) ESP_LOGW(TAG, "%s %s: %s", status, req->uri, message);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    return httpd_resp_sendstr(req, message);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, status[0] == '2' ? "message" : "error", message);
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    const esp_err_t err = eng_web_send_json(req, status, json != nullptr ? json : "{}");
+    cJSON_free(json);
+    return err;
 }
 
 esp_err_t database_error(httpd_req_t *req, esp_err_t err)
@@ -83,7 +87,6 @@ esp_err_t list_operation(sqlite3 *db, void *context)
 
 esp_err_t list_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) return ESP_OK;
     ListContext args;
     char query[1601] = {};
     if (httpd_req_get_url_query_len(req) > 0 &&
@@ -158,7 +161,6 @@ esp_err_t change_operation(sqlite3 *db, void *context)
 
 esp_err_t change_handler(httpd_req_t *req, bool rename)
 {
-    if (!web_interface_authorize_settings_request(req)) return ESP_OK;
     if (req->content_len < 1 || req->content_len > 2048)
         return reply(req, "400 Bad Request", "Invalid test run request.");
     std::string body(req->content_len, '\0');
@@ -214,25 +216,27 @@ esp_err_t change_handler(httpd_req_t *req, bool rename)
 
 esp_err_t rename_handler(httpd_req_t *req) { return change_handler(req, true); }
 esp_err_t delete_handler(httpd_req_t *req) { return change_handler(req, false); }
-const httpd_uri_t routes[] = {
-    {.uri = "/api/test-runs", .method = HTTP_GET, .handler = list_handler, .user_ctx = nullptr},
-    {.uri = "/api/test-runs/rename", .method = HTTP_POST, .handler = rename_handler, .user_ctx = nullptr},
-    {.uri = "/api/test-runs/delete", .method = HTTP_POST, .handler = delete_handler, .user_ctx = nullptr},
+#define ROUTE(path, verb, fn) {.uri = (path), .method = (verb), .handler = (fn), .access = ENG_WEB_ACCESS_PROTECTED, .user_ctx = nullptr}
+const eng_web_route_t routes[] = {
+    ROUTE("/api/test-runs", HTTP_GET, list_handler),
+    ROUTE("/api/test-runs/rename", HTTP_POST, rename_handler),
+    ROUTE("/api/test-runs/delete", HTTP_POST, delete_handler),
 };
-web_interface_extension_t extension = {};
+eng_web_page_t page = {
+    .id = "test-runs", .title = "Test runs", .placement = ENG_WEB_PLACEMENT_TAB, .order = 60,
+    .html = runs_html_start, .html_len = 0, .js = runs_js_start, .js_len = 0,
+    .section = "tester", .settings_group = nullptr, .advanced = false,
+};
 }
 
 esp_err_t run_management_init()
 {
-    extension.id = "test-runs";
-    extension.label = "Test run management";
-    extension.content = runs_html_start;
-    extension.content_size = runs_html_end - runs_html_start;
-    extension.script = runs_js_start;
-    extension.script_size = runs_js_end - runs_js_start;
-    extension.routes = routes;
-    extension.route_count = sizeof(routes) / sizeof(routes[0]);
-    const esp_err_t err = web_interface_register_extension(&extension);
+    page.html_len = static_cast<size_t>(runs_html_end - runs_html_start);
+    page.js_len = static_cast<size_t>(runs_js_end - runs_js_start);
+    esp_err_t err = eng_web_register_page(&page);
+    for (size_t i = 0; err == ESP_OK && i < sizeof(routes) / sizeof(routes[0]); ++i) {
+        err = eng_web_register_route(&routes[i]);
+    }
     if (err != ESP_OK) ESP_LOGE(TAG, "Cannot register test run management: %s", esp_err_to_name(err));
     return err;
 }

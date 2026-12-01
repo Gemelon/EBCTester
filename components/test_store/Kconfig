@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Thomas Stoll
+# SPDX-License-Identifier: Apache-2.0
+
+menu "EBCTester: recording"
+    config TEST_STORE_MAX_PENDING_SAMPLES
+        int "Maximum buffered measurements while the SD card is busy"
+        range 100 20000
+        default 3000
+        help
+            Measurements wait in memory (PSRAM when available) until the
+            database task writes them. When the buffer is full, further
+            measurements are dropped and counted.
+endmenu

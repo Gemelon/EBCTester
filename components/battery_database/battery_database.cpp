@@ -3,7 +3,8 @@
  */
 
 #include "battery_database.h"
-#include "ebc_config.h"
+#include "eng_core.h"
+#include "eng_storage.h"
 
 #include <atomic>
 #include <errno.h>
@@ -21,7 +22,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#include "sd_card_manager.h"
 #include "sqlite_esp.h"
 
 extern const char schema_sql_start[] asm("_binary_schema_sql_start");
@@ -35,7 +35,9 @@ static constexpr TickType_t RETRY_INTERVAL = pdMS_TO_TICKS(2000);
 static constexpr UBaseType_t DATABASE_TASK_PRIORITY = tskIDLE_PRIORITY + 1;
 static constexpr char DATABASE_FILE_NAME[] = "/ebc_a20.db";
 static std::atomic<bool> database_ready{false};
-static char mount_point[EBC_CONFIG_MOUNT_POINT_MAX];
+static constexpr size_t MOUNT_POINT_MAX = 32;
+static char mount_point[MOUNT_POINT_MAX];
+static TaskHandle_t worker_task;
 
 static void log_heap_state(const char *stage)
 {
@@ -132,7 +134,7 @@ static esp_err_t preserve_invalid_database_file(const char *database_path)
         return ESP_OK;
     }
 
-    char preserved_path[EBC_CONFIG_MOUNT_POINT_MAX +
+    char preserved_path[MOUNT_POINT_MAX +
                         sizeof("/ebc_a20.db.invalid-00000000")];
     int path_length = snprintf(preserved_path, sizeof(preserved_path),
                                "%s.invalid-%08" PRIx32, database_path, esp_random());
@@ -224,7 +226,7 @@ static int validate_schema(sqlite3 *database)
 static esp_err_t initialize_database_locked(void)
 {
     ESP_LOGI(TAG, "Opening SQLite database on mounted SD card");
-    char database_path[EBC_CONFIG_MOUNT_POINT_MAX + sizeof(DATABASE_FILE_NAME)];
+    char database_path[MOUNT_POINT_MAX + sizeof(DATABASE_FILE_NAME)];
     int path_length = snprintf(database_path, sizeof(database_path), "%s%s",
                                mount_point, DATABASE_FILE_NAME);
     if (path_length <= 0 || (size_t)path_length >= sizeof(database_path)) {
@@ -416,20 +418,43 @@ static void database_worker(void *arg)
     }
     ESP_LOGI(TAG, "SQLite library initialized");
 
+    /* Opens (or creates) the database whenever a card is mounted: at start
+     * and after a card was removed and inserted again. */
     for (;;) {
-        esp_err_t err = sd_card_manager_storage_acquire(SD_LOCK_TIMEOUT);
-        if (err == ESP_OK) {
-            err = initialize_database_locked();
-            sd_card_manager_storage_release();
+        if (!database_ready.load() && eng_storage_is_mounted(ENG_STORAGE_SD)) {
+            esp_err_t err = eng_storage_acquire(ENG_STORAGE_SD, SD_LOCK_TIMEOUT);
             if (err == ESP_OK) {
-                database_ready.store(true);
-                ESP_LOGI(TAG, "SQLite database is ready on the SD card");
-                vTaskDelete(NULL);
+                err = initialize_database_locked();
+                eng_storage_release(ENG_STORAGE_SD);
+                eng_storage_notify_changed(ENG_STORAGE_SD);
+                if (err == ESP_OK) {
+                    database_ready.store(true);
+                    ESP_LOGI(TAG, "SQLite database is ready on the SD card");
+                } else {
+                    ESP_LOGE(TAG, "Database initialization failed: %s", esp_err_to_name(err));
+                    /* Wait for the next mount (another card) before retrying. */
+                    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+                    continue;
+                }
             }
-            ESP_LOGE(TAG, "Database initialization failed: %s", esp_err_to_name(err));
-            vTaskDelete(NULL);
         }
-        vTaskDelay(RETRY_INTERVAL);
+        ulTaskNotifyTake(pdTRUE, RETRY_INTERVAL);
+    }
+}
+
+static void on_storage_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg;
+    (void)base;
+    if (data == NULL || *static_cast<const eng_storage_medium_t *>(data) != ENG_STORAGE_SD) {
+        return;
+    }
+    if (id == ENG_STORAGE_EVENT_MOUNTED || id == ENG_STORAGE_EVENT_UNMOUNTED ||
+        id == ENG_STORAGE_EVENT_FORMATTED) {
+        database_ready.store(false);
+        if (worker_task != NULL) {
+            xTaskNotifyGive(worker_task);
+        }
     }
 }
 
@@ -447,11 +472,11 @@ esp_err_t battery_database_execute(battery_database_operation_t operation, void 
     if (!database_ready.load()) {
         return ESP_ERR_INVALID_STATE;
     }
-    esp_err_t err = sd_card_manager_storage_acquire(timeout_ticks);
+    esp_err_t err = eng_storage_acquire(ENG_STORAGE_SD, timeout_ticks);
     if (err != ESP_OK) {
         return err;
     }
-    char database_path[EBC_CONFIG_MOUNT_POINT_MAX + sizeof(DATABASE_FILE_NAME)];
+    char database_path[MOUNT_POINT_MAX + sizeof(DATABASE_FILE_NAME)];
     snprintf(database_path, sizeof(database_path), "%s%s",
              mount_point, DATABASE_FILE_NAME);
     sqlite3 *database = NULL;
@@ -467,7 +492,7 @@ esp_err_t battery_database_execute(battery_database_operation_t operation, void 
             log_heap_state("SQLite open");
         }
         sqlite3_close(database);
-        sd_card_manager_storage_release();
+        eng_storage_release(ENG_STORAGE_SD);
         return ESP_FAIL;
     }
     err = operation(database, context);
@@ -478,17 +503,24 @@ esp_err_t battery_database_execute(battery_database_operation_t operation, void 
             err = ESP_FAIL;
         }
     }
-    sd_card_manager_storage_release();
+    eng_storage_release(ENG_STORAGE_SD);
+    eng_storage_notify_changed(ENG_STORAGE_SD);
     return err;
 }
 
 esp_err_t battery_database_init(void)
 {
-    if (!ebc_config_is_active()) return ESP_ERR_INVALID_STATE;
-    memcpy(mount_point, ebc_config_get()->sd.mount_point, sizeof(mount_point));
-    if (xTaskCreate(database_worker, "battery_db_init", 8192, NULL,
-                    DATABASE_TASK_PRIORITY, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Cannot create database initialization task");
+    if (worker_task != NULL) {
+        return ESP_OK;
+    }
+    strlcpy(mount_point, eng_storage_root(ENG_STORAGE_SD), sizeof(mount_point));
+    esp_err_t err = esp_event_handler_register(ENG_STORAGE_EVENT, ESP_EVENT_ANY_ID, on_storage_event, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (eng_task_create(database_worker, "battery_db", 8192, NULL, DATABASE_TASK_PRIORITY,
+                        &worker_task) != pdPASS) {
+        ESP_LOGE(TAG, "Cannot create database task");
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

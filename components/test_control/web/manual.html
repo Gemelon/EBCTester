@@ -1,0 +1,74 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>Manual control</h1>
+    <p data-field="subtitle"></p>
+  </div>
+  <span class="badge" data-field="badge" data-t>Disconnected</span>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<div class="ebct-cols-even">
+  <div class="card">
+    <div class="card-head">
+      <h2 data-t>Status</h2>
+      <button class="btn btn-danger" type="button" data-action="stop" data-t>Stop</button>
+    </div>
+    <div class="ebct-kpis">
+      <div class="ebct-kpi"><div class="label" data-t>Voltage</div><div class="value" data-field="voltage">–</div><div class="unit">V</div></div>
+      <div class="ebct-kpi"><div class="label" data-t>Current</div><div class="value" data-field="current">–</div><div class="unit">A</div></div>
+      <div class="ebct-kpi"><div class="label" data-t>Power</div><div class="value" data-field="power">–</div><div class="unit">W</div></div>
+      <div class="ebct-kpi"><div class="label" data-t>Capacity</div><div class="value" data-field="capacity">–</div><div class="unit">Ah</div></div>
+    </div>
+    <p></p>
+    <dl class="facts">
+      <dt data-t>Operating mode</dt><dd data-field="mode">–</dd>
+      <dt data-t>Setpoints (EBC)</dt><dd data-field="setpoints">–</dd>
+      <dt data-t>Battery</dt><dd data-field="battery">–</dd>
+      <dt data-t>Recording</dt><dd data-field="recorder">–</dd>
+      <dt data-t>Test plan</dt><dd data-field="plan">–</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <h2 data-t>Connection</h2>
+    <div class="ebct-actions">
+      <button class="btn" type="button" data-action="connect" data-t>Connect</button>
+      <button class="btn" type="button" data-action="disconnect" data-t>Disconnect (unlock keypad)</button>
+    </div>
+    <p></p>
+    <label class="switch"><input type="checkbox" data-field="auto"> <span data-t>Connect automatically (every 3 s)</span></label>
+    <p></p>
+    <dl class="facts">
+      <dt data-t>Model ID</dt><dd data-field="model">–</dd>
+      <dt data-t>Frames valid / invalid</dt><dd data-field="frames">–</dd>
+      <dt data-t>Last frame</dt><dd data-field="age">–</dd>
+      <dt data-t>Command pending</dt><dd data-field="pending">–</dd>
+    </dl>
+  </div>
+  <form class="card" data-form="charge" autocomplete="off">
+    <h2 data-t>Charge (C-CV)</h2>
+    <div class="ebct-form">
+      <label class="field"><span data-t>Current (A)</span><input type="number" name="current" min="0.01" max="20" step="0.01" required></label>
+      <label class="field"><span data-t>Charge voltage (V)</span><input type="number" name="voltage" min="0.01" max="30" step="0.01" required></label>
+      <label class="field"><span data-t>Cutoff current (A)</span><input type="number" name="cutoff" min="0.01" max="20" step="0.01" required></label>
+    </div>
+    <button class="btn btn-primary" type="submit" data-t>Start charging</button>
+    <p class="ebct-hint" data-field="hint" hidden></p>
+  </form>
+  <form class="card" data-form="discharge" autocomplete="off">
+    <h2 data-t>Discharge</h2>
+    <div class="ebct-actions">
+      <label class="switch"><input type="radio" name="mode" value="cc" checked> <span data-t>Constant current (D-CC)</span></label>
+      <label class="switch"><input type="radio" name="mode" value="cp"> <span data-t>Constant power (D-CP)</span></label>
+    </div>
+    <p></p>
+    <div class="ebct-form">
+      <label class="field"><span data-field="value-label" data-t>Current (A)</span><input type="number" name="value" min="0.01" max="20" step="0.01" required></label>
+      <label class="field"><span data-t>Cutoff voltage (V)</span><input type="number" name="cutoff" min="0.01" max="30" step="0.01" required></label>
+      <label class="field"><span data-t>Max. time (min, 0 = off)</span><input type="number" name="minutes" min="0" max="239" step="1" required></label>
+    </div>
+    <button class="btn btn-primary" type="submit" data-t>Start discharging</button>
+    <p class="ebct-hint" data-field="hint" hidden></p>
+  </form>
+</div>

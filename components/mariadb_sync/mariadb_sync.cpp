@@ -21,16 +21,15 @@
 #include "mariadb_client.h"
 #include "mariadb_schema.h"
 #include "mariadb_sync_internal.h"
-extern "C" {
-#include "network_manager.h"
-}
-#include "nvs.h"
+#include "mariadb_settings.h"
+#include "eng_core.h"
+#include "eng_network.h"
 
 namespace mariadb_sync {
 namespace {
 
 const char *TAG = "mariadb_sync";
-constexpr char NVS_NAMESPACE[] = "mariadb_sync";
+constexpr char MODULE[] = "mariadb";
 constexpr TickType_t DATABASE_TIMEOUT = pdMS_TO_TICKS(15000);
 constexpr TickType_t WORKER_POLL = pdMS_TO_TICKS(30000);
 constexpr int64_t AUTO_START_DELAY_US = 60LL * 1000 * 1000;
@@ -59,47 +58,27 @@ time_t wall_clock()
     return now > VALID_TIME ? now : 0;
 }
 
-std::string nvs_read_string(nvs_handle_t handle, const char *key, const std::string &fallback)
+std::string setting_string(const char *key)
 {
-    size_t length = 0;
-    if (nvs_get_str(handle, key, nullptr, &length) != ESP_OK || length == 0) {
-        return fallback;
-    }
-    std::string value(length, '\0');
-    if (nvs_get_str(handle, key, value.data(), &length) != ESP_OK) {
-        return fallback;
-    }
-    value.resize(length - 1);
+    char value[ENG_SETTING_STRING_LIMIT + 1] = {};
+    eng_settings_get_str(MODULE, key, value, sizeof(value));
     return value;
 }
 
-/* NVS is initialized by the network manager, so loading is deferred until first use. */
+/* Settings live in eng_settings (module "mariadb"); reloaded after every change. */
 void load_settings_locked()
 {
     if (settings_loaded) {
         return;
     }
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        settings_loaded = true;
-        return;
-    }
-    if (err != ESP_OK) {
-        return;
-    }
     Settings loaded;
-    uint8_t enabled = 0;
-    if (nvs_get_u8(handle, "enabled", &enabled) == ESP_OK) {
-        loaded.enabled = enabled != 0;
-    }
-    nvs_get_u16(handle, "port", &loaded.port);
-    nvs_get_u16(handle, "interval", &loaded.interval_minutes);
-    loaded.host = nvs_read_string(handle, "host", loaded.host);
-    loaded.user = nvs_read_string(handle, "user", loaded.user);
-    loaded.password = nvs_read_string(handle, "password", "");
-    loaded.database = nvs_read_string(handle, "database", loaded.database);
-    nvs_close(handle);
+    loaded.enabled = eng_settings_get_bool(MODULE, "auto");
+    loaded.port = static_cast<uint16_t>(eng_settings_get_int(MODULE, "port"));
+    loaded.interval_minutes = static_cast<uint16_t>(eng_settings_get_int(MODULE, "interval"));
+    loaded.host = setting_string("host");
+    loaded.user = setting_string("user");
+    loaded.password = setting_string("password");
+    loaded.database = setting_string("database");
     current_settings = std::move(loaded);
     settings_loaded = true;
 }
@@ -160,8 +139,8 @@ MariaDbClient::Config client_config(const Settings &settings)
 
 bool network_ready(std::string &error)
 {
-    network_status_t network = {};
-    network_manager_get_status(&network);
+    eng_network_status_t network = {};
+    eng_network_get_status(&network);
     if (!network.connected) {
         error = "No Wi-Fi connection to the home network";
         return false;
@@ -823,7 +802,7 @@ void run_test(const Settings &settings)
         std::lock_guard<std::mutex> lock(state_mutex);
         current_status.server_version = client.server_version();
     }
-    finish(State::Ok, "Verbindung OK: MariaDB " + client.server_version() + ", " + rows[0][0] +
+    finish(State::Ok, "Connection OK: MariaDB " + client.server_version() + ", " + rows[0][0] +
                           " test runs on the server");
 }
 
@@ -901,8 +880,8 @@ bool claim_startup_schema_check()
         current_settings.database.empty() || current_settings.password.empty()) {
         return false;
     }
-    network_status_t network = {};
-    network_manager_get_status(&network);
+    eng_network_status_t network = {};
+    eng_network_get_status(&network);
     if (!network.connected) {
         return false;
     }
@@ -930,8 +909,8 @@ bool claim_automatic_sync()
         now - last_attempt_us < static_cast<int64_t>(current_settings.interval_minutes) * 60 * 1000000) {
         return false;
     }
-    network_status_t network = {};
-    network_manager_get_status(&network);
+    eng_network_status_t network = {};
+    eng_network_get_status(&network);
     if (!network.connected) {
         return false;
     }
@@ -984,52 +963,31 @@ Settings get_settings()
 
 esp_err_t save_settings(const Settings &settings, bool keep_password)
 {
+    esp_err_t err = eng_settings_set_bool(MODULE, "auto", settings.enabled);
+    if (err == ESP_OK) err = eng_settings_set_int(MODULE, "port", settings.port);
+    if (err == ESP_OK) err = eng_settings_set_int(MODULE, "interval", settings.interval_minutes);
+    if (err == ESP_OK) err = eng_settings_set_str(MODULE, "host", settings.host.c_str());
+    if (err == ESP_OK) err = eng_settings_set_str(MODULE, "user", settings.user.c_str());
+    if (err == ESP_OK && !keep_password) err = eng_settings_set_str(MODULE, "password", settings.password.c_str());
+    if (err == ESP_OK) err = eng_settings_set_str(MODULE, "database", settings.database.c_str());
     std::lock_guard<std::mutex> lock(state_mutex);
+    settings_loaded = false;
     load_settings_locked();
-    Settings updated = settings;
-    if (keep_password) {
-        updated.password = current_settings.password;
-    }
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = nvs_set_u8(handle, "enabled", updated.enabled ? 1 : 0);
-    if (err == ESP_OK) {
-        err = nvs_set_u16(handle, "port", updated.port);
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_u16(handle, "interval", updated.interval_minutes);
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_str(handle, "host", updated.host.c_str());
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_str(handle, "user", updated.user.c_str());
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_str(handle, "password", updated.password.c_str());
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_str(handle, "database", updated.database.c_str());
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    nvs_close(handle);
-    if (err == ESP_OK) {
-        current_settings = std::move(updated);
-        settings_loaded = true;
-        if (current_settings.enabled) {
-            current_status.schema_state = SchemaState::Unknown;
-        }
-        ESP_LOGI(TAG, "MariaDB settings saved (%s@%s:%u/%s, auto=%d, every %u min)",
-                 current_settings.user.c_str(), current_settings.host.c_str(),
-                 static_cast<unsigned>(current_settings.port), current_settings.database.c_str(),
-                 current_settings.enabled, static_cast<unsigned>(current_settings.interval_minutes));
+    if (err == ESP_OK && current_settings.enabled) {
+        current_status.schema_state = SchemaState::Unknown;
     }
     return err;
+}
+
+void settings_changed()
+{
+    std::lock_guard<std::mutex> lock(state_mutex);
+    settings_loaded = false;
+    load_settings_locked();
+    if (current_settings.enabled && current_status.schema_state == SchemaState::Disabled) {
+        current_status.schema_state = SchemaState::Unknown;
+    }
+    startup_schema_check_pending = true;
 }
 
 Status get_status()
@@ -1081,16 +1039,7 @@ esp_err_t disable_after_migration_declined()
         return ESP_ERR_INVALID_STATE;
     }
     load_settings_locked();
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = nvs_set_u8(handle, "enabled", 0);
-    if (err == ESP_OK) {
-        err = nvs_commit(handle);
-    }
-    nvs_close(handle);
+    const esp_err_t err = eng_settings_set_bool(MODULE, "auto", false);
     if (err != ESP_OK) {
         return err;
     }
@@ -1108,7 +1057,7 @@ esp_err_t start_worker()
     if (worker_handle != nullptr) {
         return ESP_OK;
     }
-    if (xTaskCreate(worker_task, "mariadb_sync", WORKER_STACK, nullptr, tskIDLE_PRIORITY + 1,
+    if (eng_task_create(worker_task, "mariadb_sync", WORKER_STACK, nullptr, tskIDLE_PRIORITY + 1,
                     &worker_handle) != pdPASS) {
         ESP_LOGE(TAG, "Cannot create MariaDB sync task");
         return ESP_ERR_NO_MEM;
@@ -1126,11 +1075,53 @@ esp_err_t start_worker()
 
 } // namespace mariadb_sync
 
-esp_err_t mariadb_sync_init(void)
+namespace {
+
+void on_setting_changed(void *, esp_event_base_t, int32_t, void *data)
 {
-    esp_err_t err = mariadb_sync::register_web_extension();
-    if (err == ESP_OK) {
-        err = mariadb_sync::start_worker();
+    const auto *changed = static_cast<const eng_event_setting_t *>(data);
+    if (std::strcmp(changed->module, "mariadb") == 0) {
+        mariadb_sync::settings_changed();
     }
-    return err;
 }
+
+esp_err_t mariadb_init()
+{
+    esp_err_t err = eng_settings_register("mariadb", mariadb_settings, mariadb_settings_count);
+    return err == ESP_OK ? mariadb_sync::register_web_extension() : err;
+}
+
+esp_err_t mariadb_start()
+{
+    esp_err_t err = esp_event_handler_register(ENG_EVENT, ENG_EVENT_SETTING_CHANGED, on_setting_changed, nullptr);
+    return err == ESP_OK ? mariadb_sync::start_worker() : err;
+}
+
+void mariadb_describe(eng_status_t *st)
+{
+    const mariadb_sync::Status status = mariadb_sync::get_status();
+    const mariadb_sync::Settings settings = mariadb_sync::get_settings();
+    eng_status_add(st, "Server", "%s", settings.host.empty() ? "-" : settings.host.c_str());
+    eng_status_add(st, "Automatic backup", "%s", settings.enabled ? "on" : "off");
+    eng_status_add(st, "Pending runs", "%lu", (unsigned long)status.pending_runs);
+}
+
+const char *const deps[] = {"network", "web", "i18n", "tester", nullptr};
+
+eng_module_t mariadb_module = {
+    .name = "mariadb",
+    .title = "MariaDB backup",
+    .depends = deps,
+    .init = mariadb_init,
+    .start = mariadb_start,
+    .stop = nullptr,
+    .describe = mariadb_describe,
+    .can_disable = true,
+    .off_by_default = true,
+    .next_registered = nullptr,
+    .state = ENG_MODULE_REGISTERED,
+    .error = ESP_OK,
+};
+ENG_MODULE_REGISTER(mariadb_module);
+
+} // namespace

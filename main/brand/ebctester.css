@@ -1,0 +1,12 @@
+/* SPDX-FileCopyrightText: 2026 Thomas Stoll
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Built-in skin "ebctester": colors of the EBCTester logo. Skins override the
+ * variables of the base stylesheet; see esp32-engine/components/eng_skins.
+ */
+:root {
+  --topbar: #0e1a26;
+  --topbar-text: #eef6f8;
+  --primary: #0b8f8a;
+  --primary-text: #ffffff;
+}

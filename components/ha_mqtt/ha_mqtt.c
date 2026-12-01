@@ -18,7 +18,8 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "mqtt_client.h"
-#include "network_manager.h"
+#include "eng_core.h"
+#include "eng_network.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -638,7 +639,7 @@ esp_err_t ha_mqtt_start(const ha_mqtt_settings_t *settings)
         command_queue = xQueueCreate(HA_COMMAND_QUEUE_LENGTH, sizeof(ha_command_t));
         command_task_done = xSemaphoreCreateBinary();
         if (command_queue == NULL || command_task_done == NULL ||
-            xTaskCreate(command_task, "ha_mqtt_cmd", 6144, NULL, 4,
+            eng_task_create(command_task, "ha_mqtt_cmd", 6144, NULL, 4,
                         &command_task_handle) != pdPASS) {
             if (command_queue != NULL) {
                 vQueueDelete(command_queue);
@@ -740,8 +741,8 @@ esp_err_t ha_mqtt_start(const ha_mqtt_settings_t *settings)
         return err;
     }
 
-    network_status_t network;
-    network_manager_get_status(&network);
+    eng_network_status_t network;
+    eng_network_get_status(&network);
     atomic_store(&station_connected, network.connected);
     if (network.connected) {
         set_status(HA_MQTT_STATE_CONNECTING, "Connecting to the MQTT broker");

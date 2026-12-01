@@ -2,4 +2,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
 dependencies:
+  idf: ">=6.0"
   espressif/mdns: "^1.15.1"
