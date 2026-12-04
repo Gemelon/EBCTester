@@ -6,10 +6,22 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-set(PROJECT_VER "3.0.1")
+set(PROJECT_VER "3.0.3")
 
-# The engine is a Git submodule (see README, "Building").
-set(ENG_DIR "${CMAKE_CURRENT_LIST_DIR}/external/esp32-engine" CACHE PATH "Path to esp32-engine")
+# Which ESP32 Engine is built (see README, "Building"):
+#   1. -DENG_DIR=<path> on the command line,
+#   2. the environment variable ESP32_ENGINE_DIR: a local engine working copy,
+#      so engine changes are picked up at once during development,
+#   3. otherwise the Git submodule external/esp32-engine (the pinned version;
+#      GitHub Actions always uses this one).
+if(NOT ENG_DIR)
+    if(DEFINED ENV{ESP32_ENGINE_DIR} AND NOT "$ENV{ESP32_ENGINE_DIR}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{ESP32_ENGINE_DIR}" ENG_DIR)
+    else()
+        set(ENG_DIR "${CMAKE_CURRENT_LIST_DIR}/external/esp32-engine")
+    endif()
+endif()
+message(STATUS "ESP32 Engine: ${ENG_DIR}")
 if(NOT EXISTS "${ENG_DIR}/components/eng_core/CMakeLists.txt")
     message(FATAL_ERROR
         "ESP32 Engine not found at '${ENG_DIR}'. Run:\n"

@@ -43,6 +43,17 @@ Build and install by USB (ESP-IDF v6.0.1, in an ESP-IDF terminal):
     idf.py -p COM5 erase-flash      # first installation of version 3 only
     idf.py -p COM5 flash monitor
 
+The build uses the ESP32 Engine version the submodule `external/esp32-engine`
+points to. While developing the engine at the same time, set the
+environment variable `ESP32_ENGINE_DIR` to the engine working copy; every
+build then uses it directly, including uncommitted changes:
+
+    setx ESP32_ENGINE_DIR "D:\path\to\ESP32-Engine"   # once; new terminals see it
+
+`idf.py build` prints `ESP32 Engine: <path>` so you can see which one is
+used. After setting or removing the variable run `idf.py reconfigure` once.
+GitHub Actions does not set it and always builds the submodule version.
+
 `erase-flash` is needed once because the partition table changed; it also
 deletes the settings of version 2. The SD card and its database are not
 touched.
