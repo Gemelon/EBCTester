@@ -43,8 +43,14 @@ set(EXTRA_COMPONENT_DIRS "${ENG_DIR}/components")
 set(BOARD "ebctester" CACHE STRING "Board folder in esp32-engine/boards")
 set(SDKCONFIG_DEFAULTS "${ENG_DIR}/boards/${BOARD}/sdkconfig.defaults;sdkconfig.defaults")
 
+# Build number: a local build with changes gets the next PATCH version, which
+# is written to PROJECT_VER above once the build succeeded (see
+# esp32-engine/tools/auto_version.cmake). GitHub Actions never counts.
+include("${ENG_DIR}/tools/auto_version.cmake")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Build only the components that main requires (directly or indirectly), so
 # leftovers of other components in the tree are ignored.
 idf_build_set_property(MINIMAL_BUILD ON)
 project(EBCTester)
+eng_auto_version_finish()

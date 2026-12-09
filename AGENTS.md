@@ -34,10 +34,14 @@ exclusively handles public OTA deployment. For a local package use
 `cmake -DBUILD_DIR=build -DDESTINATION_DIR=<folder> -P
 external/esp32-engine/tools/publish_firmware.cmake`.
 
-Increment `PROJECT_VER` in `CMakeLists.txt` exactly once per new release,
-before its first compilation. Keep it unchanged for subsequent builds, fixes,
-and publication retries until publication succeeds. Never overwrite an
-existing published version with different firmware bytes.
+`PROJECT_VER` in `CMakeLists.txt` is counted automatically by
+`external/esp32-engine/tools/auto_version.cmake`: a local build with changes
+(project, `sdkconfig` or engine) gets the next PATCH version, written to
+`CMakeLists.txt` only after the build succeeded. Do not change it by hand
+except for a new MAJOR or MINOR version. GitHub Actions never counts; a push
+to `main` releases the version in `CMakeLists.txt` if it is newer than the
+latest release. Never overwrite an existing published version with different
+firmware bytes.
 
 Before finishing a change: `idf.py build` without warnings and
 `python external/esp32-engine/tools/check_i18n.py --project .` without

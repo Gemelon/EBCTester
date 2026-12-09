@@ -162,6 +162,8 @@ jobs:
           printf '%s\n' "$OTA_SFTP_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/ota_deploy_key" "$HOME/.ssh/known_hosts"
           export OTA_SFTP_KEY="$HOME/.ssh/ota_deploy_key"
+          # Every step starts a new shell: cmake comes with the ESP-IDF environment.
+          . "$IDF_PATH/export.sh" > /dev/null
           cmake -DBUILD_DIR=build -DCHANNEL=release -P external/esp32-engine/tools/publish_firmware.cmake
 
   publish-webflasher:

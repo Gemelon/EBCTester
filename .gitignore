@@ -103,3 +103,6 @@ tests/.publication-*/
 ota_publish.cmake
 dependencies.lock
 dist/
+
+# Local build number state (esp32-engine/tools/auto_version.cmake)
+.eng_build_state

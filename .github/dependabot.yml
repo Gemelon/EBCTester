@@ -6,17 +6,11 @@
 # version. The firmware workflow builds every pull request, so the PR shows
 # whether EBCTester still builds with it. Merging stays a manual decision:
 # a new engine must be tested on hardware first.
-#
-# Dependabot reads this file only from the default branch (main). While
-# version 3 lives on the branch ESP32-Engine-Version, the file must also be on
-# main; target-branch makes Dependabot check the version 3 branch. Remove the
-# target-branch lines after version 3 has been merged into main.
 
 version: 2
 updates:
   - package-ecosystem: "gitsubmodule"
     directory: "/"
-    target-branch: "ESP32-Engine-Version"
     schedule:
       interval: "daily"
       time: "06:00"
@@ -28,7 +22,6 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
-    target-branch: "ESP32-Engine-Version"
     schedule:
       interval: "weekly"
     commit-message:
