@@ -244,7 +244,7 @@ jobs:
           echo "site=$site" >> "$GITHUB_ENV"
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
