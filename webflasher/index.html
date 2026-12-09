@@ -5,8 +5,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EBCTester V2 – Web Installer</title>
-  <meta name="description" content="Install the EBCTester V2 firmware on your ESP32-S3 directly from the browser.">
+  <title>EBCTester V3 – Web Installer</title>
+  <meta name="description" content="Install the EBCTester V3 firmware on your ESP32-S3 directly from the browser.">
   <script type="module"
     src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
   <style>
@@ -169,7 +169,7 @@
         <img src="https://raw.githubusercontent.com/Gemelon/EBCTester/main/docs/images/readme-logo.png"
              alt="EBCTester">
       </div>
-      <h1>Firmware installer for <span>EBCTester V2</span></h1>
+      <h1>Firmware installer for <span>EBCTester V3</span></h1>
       <p class="lead">Flash the latest EBCTester firmware onto your ESP32-S3 straight from the
         browser – no ESP-IDF, no Python, no command line.</p>
       <div class="badges">
@@ -236,15 +236,19 @@
           <ul>
             <li>Chrome or Edge on a desktop computer</li>
             <li>USB data cable</li>
-            <li>EBCTester V2 board or a Maker build with ESP32-S3</li>
+            <li>EBCTester board or a Maker build with ESP32-S3 and 16 MB flash</li>
           </ul>
         </div>
         <div class="panel">
           <h3>Erase or keep settings?</h3>
           <ul>
             <li><strong>New device:</strong> tick <em>Erase device</em> for a clean installation.</li>
-            <li><strong>Update:</strong> leave it unticked to keep your settings – or simply use the
-              built-in OTA update in the web interface.</li>
+            <li><strong>Coming from EBCTester V2 (firmware 2.x):</strong> tick <em>Erase device</em>.
+              Version 3 uses a new memory layout and cannot be installed by update. Enter Wi-Fi and
+              settings again afterwards.</li>
+            <li><strong>Repairing an EBCTester V3:</strong> leave it unticked to keep your settings.
+              New V3 versions are installed with the update in the web interface.</li>
+            <li>The SD card is not changed by the installer.</li>
           </ul>
         </div>
       </div>

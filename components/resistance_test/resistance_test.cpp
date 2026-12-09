@@ -12,7 +12,7 @@
 #include "battery_database.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "nvs.h"
+#include "ebct_state.h"
 
 namespace resistance_test {
 namespace {
@@ -32,24 +32,22 @@ std::string terminal_message;
 double seconds(int64_t delta) { return delta / 1000000.0; }
 uint16_t encode(double value) { return static_cast<uint16_t>(std::lround(value * 100)); }
 
+/* Stored layout of the settings; raise when Config changes. */
+constexpr uint32_t CONFIG_VERSION = 1;
+struct StoredConfig {
+    uint32_t version;
+    Config config;
+};
+
 void load()
 {
     if (loaded) return;
-    nvs_handle_t handle;
-    const esp_err_t opened = nvs_open("resistance", NVS_READONLY, &handle);
-    if (opened == ESP_ERR_NVS_NOT_INITIALIZED) return;
-    if (opened == ESP_ERR_NVS_NOT_FOUND) { loaded = true; return; }
-    if (opened != ESP_OK) { ESP_LOGE(TAG, "Cannot load settings: %s", esp_err_to_name(opened)); return; }
-    Config stored;
-    size_t size = sizeof(stored);
-    uint32_t version = 0;
-    const esp_err_t ver = nvs_get_u32(handle, "version", &version);
-    const esp_err_t err = nvs_get_blob(handle, "config", &stored, &size);
-    nvs_close(handle);
-    if (ver == ESP_OK && version == 1 && err == ESP_OK && size == sizeof(stored) && validate(stored).empty()) {
-        config = stored;
-    } else if (err != ESP_ERR_NVS_NOT_FOUND || ver != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGE(TAG, "Stored settings invalid or unreadable: %s; defaults retained", esp_err_to_name(err));
+    StoredConfig stored{};
+    const esp_err_t err = ebct_state_read("resistance", "config", &stored, sizeof(stored));
+    if (err == ESP_OK && stored.version == CONFIG_VERSION && validate(stored.config).empty()) {
+        config = stored.config;
+    } else if (err != ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "Stored settings invalid or unreadable (%s); defaults retained", esp_err_to_name(err));
     }
     loaded = true;
 }
@@ -212,17 +210,11 @@ std::string save_config(const Config &c)
     if (status.busy) return "Settings are locked during measurement.";
     const auto error = validate(c);
     if (!error.empty()) return error;
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("resistance", NVS_READWRITE, &handle);
-    if (err == ESP_OK) {
-        err = nvs_set_u32(handle, "version", 1);
-        if (err == ESP_OK) err = nvs_set_blob(handle, "config", &c, sizeof(c));
-        if (err == ESP_OK) err = nvs_commit(handle);
-        nvs_close(handle);
-    }
+    const StoredConfig stored{CONFIG_VERSION, c};
+    const esp_err_t err = ebct_state_write("resistance", "config", &stored, sizeof(stored));
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Cannot persist settings: %s", esp_err_to_name(err));
-        return "Could not save settings in NVS.";
+        return "Could not save the settings in internal memory.";
     }
     config = c;
     loaded = true;

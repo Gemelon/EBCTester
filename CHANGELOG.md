@@ -3,6 +3,64 @@
 
 # Changelog
 
+## Unreleased
+
+- Dashboard: the measurement series is read into a buffer (PSRAM) under the
+  SD lock and sent to the browser only after the lock was released. A slow
+  or broken browser connection no longer blocks the SD card ("Storage is
+  busy" in the file manager, recording).
+- Database: SQLite progress handler reports progress to the engine lock
+  watchdog (`eng_storage_keepalive()`), so long queries such as the start-up
+  integrity check are not mistaken for a stuck SD card.
+  `SQLITE_OMIT_PROGRESS_CALLBACK` removed from the SQLite build.
+- Database: the full `PRAGMA integrity_check` no longer runs every time the
+  card is mounted. On a large database it held the SD card for minutes after
+  each start ("Storage is busy"). It can be switched on again with
+  `CONFIG_BATTERY_DB_STARTUP_INTEGRITY_CHECK`. The esp-fatfs VFS now reports
+  every read and write (`sqlite_esp_set_io_hook()`), so the lock watchdog sees
+  progress also inside single long SQLite operations.
+- New settings card "SD database" with **Check database**: runs the SQLite
+  integrity check in the background with a modal progress dialog (estimate
+  from the bytes read, remaining time, cancel). It starts only when no test,
+  recording, firmware update, file transfer, format or MariaDB transfer is
+  running; during the check these are refused or paused. The last result is
+  kept across restarts. API: `GET/POST /api/tester/db-check`.
+
+## [3.0.0] - unreleased
+
+New firmware line built on [ESP32 Engine](https://github.com/Gemelon/ESP32-Engine).
+Not yet published; installed by USB for testing.
+
+- Wi-Fi, login, settings, SD card and internal storage, file manager,
+  updates, languages, skins, status LED, RTC and log now come from the engine.
+  The web interface uses the engine layout with the sections Tester and
+  Administration.
+- All tester pages (Dashboard, Test runs, Battery, Manual, Automatic,
+  Resistance, Bridge log) are rewritten for the engine. German is a built-in
+  translation; English is the base language.
+- Tester, MQTT and MariaDB settings are on the engine settings page. MQTT and
+  MariaDB are optional modules, off by default, and can be switched on in
+  Administration.
+- Run state (modes, selected battery, plans) is kept in internal storage and
+  survives a restart.
+- Updates are refused while a test or recording runs.
+- New partition table (two 4 MB app slots, LittleFS). The first installation
+  needs `idf.py erase-flash` and a USB flash; settings of version 2 are not
+  taken over.
+- New update file `EBCTester.json`. Version 2 devices keep reading
+  `firmware.json` and are not offered version 3.
+- Top bar with EBCTester logo, tester model and a dot that flashes for every
+  valid frame. LED list in Settings → Status LED: System, Tester or Off per
+  LED, LEDs can be added or removed.
+- Maker mode (engine): with `CONFIG_ENG_MAKER_MODE=y` GPIO 47 selects
+  factory or maker on the first start, as in version 2. Maker devices use no
+  GPIO until the pins (UARTs, SD card, LEDs, RTC) are entered on
+  Administration → Hardware and the configuration is active. Not yet enabled
+  in this build.
+- Known limitations: language files of version 2 (`fil.json`) cannot be used; the
+  host tests in `tests/` still target version 2; the WebFlasher still installs
+  version 2.
+
 ## [2.1.17] - 2026-11-30
 
 - Swapped the PC dongle UART pins: EBCTester now sends to the dongle on GPIO9

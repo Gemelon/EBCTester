@@ -1,20 +1,20 @@
 /* SPDX-FileCopyrightText: 2026 Thomas Stoll
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * Engine module "mqtt" (ha_mqtt_web.cpp): Home Assistant integration, off by
+ * default. Measurements are passed in with ha_mqtt_publish_measurement().
  */
 
 #pragma once
 
-#include "esp_err.h"
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Registers the MQTT settings page before the web server starts. */
-esp_err_t ha_mqtt_web_init(void);
-
-/* Loads saved settings and starts MQTT after network services are available. */
-esp_err_t ha_mqtt_web_start(void);
+/** True when the module is enabled and running. */
+bool ha_mqtt_web_running(void);
 
 #ifdef __cplusplus
 }

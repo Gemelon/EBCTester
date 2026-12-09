@@ -121,9 +121,18 @@ typedef struct {
     int8_t rx_level[2];
 } ebc_bridge_stats_t;
 
-/* Configures UART1 (tester) and UART2 (dongle) and starts the receive task.
- * With bridge=true, bytes are forwarded unchanged in both directions and logged. */
-esp_err_t ebc_link_init(const ebc_link_listener_t *listener, bool bridge);
+/* Pins and baud rate of one UART (8O1). tx_gpio/rx_gpio -1: not connected. */
+typedef struct {
+    int tx_gpio;
+    int rx_gpio;
+    int baud;
+} ebc_link_uart_t;
+
+/* Configures UART1 (tester) and UART2 (dongle, optional: pins -1) and starts
+ * the receive task. With bridge=true, bytes are forwarded unchanged in both
+ * directions and logged; the bridge needs the dongle UART. */
+esp_err_t ebc_link_init(const ebc_link_listener_t *listener, bool bridge, const ebc_link_uart_t *tester,
+                        const ebc_link_uart_t *dongle);
 bool ebc_link_bridge_active(void);
 /* Copies up to max log entries with seq >= since, oldest first. The newest entry may
  * still grow, so clients should request again from its seq. */

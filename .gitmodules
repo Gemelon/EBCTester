@@ -1,6 +1,3 @@
-[submodule "external/ota-suite"]
-	path = external/ota-suite
-	url = https://github.com/Gemelon/ota-suite.git
-[submodule "external/sd-card-manager"]
-	path = external/sd-card-manager
-	url = https://github.com/Gemelon/sd-card-manager.git
+[submodule "external/esp32-engine"]
+	path = external/esp32-engine
+	url = https://github.com/Gemelon/ESP32-Engine.git

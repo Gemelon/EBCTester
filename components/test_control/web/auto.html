@@ -1,0 +1,80 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>Automatic control</h1>
+    <p data-t>Test plan with up to 10 steps. The sequence runs on the ESP32 and continues without Wi-Fi as long as the device remains powered.</p>
+  </div>
+  <span class="badge" data-field="state" data-t>Ready</span>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<div class="ebct-cols-even">
+  <div class="card">
+    <h2 data-t>Plan sequence</h2>
+    <dl class="facts">
+      <dt data-t>Plan</dt><dd data-field="run-name">–</dd>
+      <dt data-t>Step</dt><dd data-field="run-step">–</dd>
+      <dt data-t>Cycle</dt><dd data-field="run-cycle">–</dd>
+      <dt data-t>Step duration</dt><dd data-field="run-elapsed">–</dd>
+      <dt data-t>Message</dt><dd data-field="run-message">–</dd>
+      <dt data-t>Battery</dt><dd data-field="run-battery">–</dd>
+      <dt>EBC</dt><dd data-field="run-ebc">–</dd>
+      <dt data-t>Measurements</dt><dd data-field="run-values">–</dd>
+      <dt data-t>Recording</dt><dd data-field="run-recorder">–</dd>
+    </dl>
+    <p></p>
+    <div class="ebct-actions">
+      <button class="btn btn-primary" type="button" data-action="start" data-t>Start plan</button>
+      <button class="btn btn-danger" type="button" data-action="abort" data-t>Abort</button>
+      <button class="btn" type="button" data-action="reset" data-t>Reset status</button>
+    </div>
+    <p class="ebct-hint" data-field="start-hint" hidden></p>
+  </div>
+  <div class="card">
+    <h2 data-t>Test plan</h2>
+    <div class="ebct-form">
+      <label class="field"><span data-t>Name</span>
+        <input type="text" name="name" maxlength="64" data-t-placeholder="e.g. LiFePO4 capacity test"></label>
+      <label class="field"><span data-t>Saved plans</span><select name="saved"></select></label>
+    </div>
+    <div class="ebct-actions">
+      <button class="btn" type="button" data-action="db-load" data-t>Load</button>
+      <button class="btn" type="button" data-action="db-refresh" data-t>Refresh list</button>
+      <button class="btn" type="button" data-action="db-save" data-t>Save to database</button>
+    </div>
+    <p></p>
+    <div class="ebct-table-wrap">
+      <table class="ebct-table">
+        <thead><tr><th>#</th><th data-t>Mode</th><th data-t>Value 1</th><th data-t>Value 2</th><th data-t>Value 3</th></tr></thead>
+        <tbody data-field="steps"></tbody>
+      </table>
+    </div>
+    <p class="muted" data-field="steps-empty" data-t>No steps yet. Add a step below.</p>
+    <button class="btn btn-danger-outline" type="button" data-action="clear" data-t>Delete all steps</button>
+  </div>
+</div>
+<form class="card" data-form="editor" autocomplete="off">
+  <h2 data-t>Step editor</h2>
+  <div class="ebct-form">
+    <label class="field"><span data-t>Mode</span>
+      <select name="mode">
+        <option value="1" data-t>Constant-current discharge (D-CC)</option>
+        <option value="2" data-t>Constant-power discharge (D-CP)</option>
+        <option value="3" data-t>Charge (C-CV)</option>
+        <option value="4" data-t>Wait</option>
+        <option value="5" data-t>Cycle (return to step 1)</option>
+      </select></label>
+    <label class="field" data-slot="1"><span></span><input type="number" name="v1" step="0.01"></label>
+    <label class="field" data-slot="2"><span></span><input type="number" name="v2" step="0.01"></label>
+    <label class="field" data-slot="3"><span></span><input type="number" name="v3" step="1"></label>
+  </div>
+  <p class="muted" data-field="hint"></p>
+  <div class="ebct-actions">
+    <button class="btn btn-primary" type="submit" data-t>Add</button>
+    <button class="btn" type="button" data-action="replace" data-t>Replace</button>
+    <button class="btn btn-small" type="button" data-action="up" data-t>↑ Move up</button>
+    <button class="btn btn-small" type="button" data-action="down" data-t>↓ Move down</button>
+    <button class="btn btn-small btn-danger-outline" type="button" data-action="delete" data-t>Delete step</button>
+  </div>
+</form>

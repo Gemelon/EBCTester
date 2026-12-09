@@ -1,0 +1,71 @@
+/* SPDX-FileCopyrightText: 2026 Thomas Stoll
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Shared styles of the EBCTester pages. Only engine CSS variables are used,
+ * so every skin (default, dark, ebctester, ...) applies.
+ */
+
+.ebct-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ebct-head h1 { margin: 0 0 4px; font-size: 22px; }
+.ebct-head p { margin: 0; color: var(--muted); }
+
+.ebct-cols { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start; }
+.ebct-cols-even { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+
+.ebct-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 16px; }
+.ebct-form .wide { grid-column: 1 / -1; }
+.field input[type="date"], .field input[type="search"], .field textarea, .ebct-input {
+  font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text); width: 100%;
+}
+.field textarea { resize: vertical; min-height: 70px; }
+.field input:user-invalid, .field input.invalid { border-color: var(--danger); }
+.field select[size] { padding: 4px; }
+
+.ebct-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.ebct-alert { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+.ebct-alert.info { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--surface)); }
+.ebct-alert.success { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); }
+.ebct-alert.warning { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--surface)); }
+.ebct-alert.danger { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
+.ebct-hint { color: var(--warn); font-size: 13px; margin: 4px 0 0; }
+
+.ebct-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.ebct-kpi { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; text-align: center; background: var(--surface); }
+.ebct-kpi .label { color: var(--muted); font-size: 13px; }
+.ebct-kpi .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ebct-kpi .unit { color: var(--muted); font-size: 12px; }
+
+.ebct-table-wrap { overflow-x: auto; }
+.ebct-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ebct-table th, .ebct-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.ebct-table th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.ebct-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ebct-table tr.selected td { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.ebct-table input, .ebct-table select { font: inherit; padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--surface); color: var(--text); width: 100%; min-width: 70px; }
+
+.ebct-chart { position: relative; height: 320px; }
+.ebct-chart.small { height: 240px; }
+
+.ebct-badge-ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.ebct-badge-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.ebct-badge-danger { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+.ebct-badge-info { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
+
+.ebct-log { font-family: var(--mono); font-size: 12.5px; max-height: 420px; overflow: auto; border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; background: var(--bg); white-space: pre; }
+.ebct-log .rx-tester { color: var(--primary); }
+.ebct-log .rx-dongle { color: var(--ok); }
+.ebct-log .err { color: var(--danger); }
+.ebct-log .inj { color: var(--warn); }
+
+/* Settings extensions sit in narrow cards. */
+.ebct-narrow.facts { grid-template-columns: minmax(0, 45%) minmax(0, 1fr); }
+.settings-ext .actions, .banner .actions { flex-wrap: wrap; }
+.settings-ext .banner { margin: 8px 0 12px; }
+
+@media (max-width: 800px) {
+  .ebct-cols, .ebct-cols-even { grid-template-columns: 1fr; }
+}

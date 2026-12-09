@@ -1,97 +1,50 @@
 # SPDX-FileCopyrightText: 2026 Thomas Stoll
 # SPDX-License-Identifier: Apache-2.0
+#
+# EBCTester 3: application modules on top of ESP32 Engine
+# (https://github.com/Gemelon/ESP32-Engine). See docs/ARCHITECTURE_V3.md.
 
 cmake_minimum_required(VERSION 3.22)
 
-set(PROJECT_VER "2.1.17")
-include("${CMAKE_CURRENT_LIST_DIR}/CMakeUserConfig.cmake" OPTIONAL)
-option(EBCTESTER_VALIDATE_ONLY "Build without publishing intermediate firmware" OFF)
-if(EBCTESTER_VALIDATE_ONLY)
-    set(EBCTESTER_PUBLISH_FIRMWARE OFF)
-    set(EBCTESTER_SFTP_UPLOAD OFF)
+set(PROJECT_VER "3.0.4")
+
+# Update generation (ESP32 Engine, eng_ota README "Update generations"):
+# raise it when a version changes the partition table or the bootloader.
+# Devices then only show that version, with a link to the web flasher for a
+# complete installation over USB, instead of installing it by update.
+set(ENG_OTA_GENERATION 1)
+set(ENG_OTA_INSTALL_URL "https://gemelon.github.io/EBCTester/")
+
+# Which ESP32 Engine is built (see README, "Building"):
+#   1. -DENG_DIR=<path> on the command line,
+#   2. the environment variable ESP32_ENGINE_DIR: a local engine working copy,
+#      so engine changes are picked up at once during development,
+#   3. otherwise the Git submodule external/esp32-engine (the pinned version;
+#      GitHub Actions always uses this one).
+if(NOT ENG_DIR)
+    if(DEFINED ENV{ESP32_ENGINE_DIR} AND NOT "$ENV{ESP32_ENGINE_DIR}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{ESP32_ENGINE_DIR}" ENG_DIR)
+    else()
+        set(ENG_DIR "${CMAKE_CURRENT_LIST_DIR}/external/esp32-engine")
+    endif()
 endif()
-set(OTA_SUITE_DIR "${CMAKE_CURRENT_LIST_DIR}/external/ota-suite" CACHE PATH
-    "Path to the reusable ota-suite package")
-if(NOT EXISTS "${OTA_SUITE_DIR}/components/device_app/CMakeLists.txt")
+message(STATUS "ESP32 Engine: ${ENG_DIR}")
+if(NOT EXISTS "${ENG_DIR}/components/eng_core/CMakeLists.txt")
     message(FATAL_ERROR
-        "ota-suite was not found at '${OTA_SUITE_DIR}'. Initialize Git submodules or set OTA_SUITE_DIR.")
+        "ESP32 Engine not found at '${ENG_DIR}'. Run:\n"
+        "  git submodule update --init --recursive\n"
+        "or set -DENG_DIR=<path to esp32-engine>.")
 endif()
-set(SD_CARD_MANAGER_DIR "${CMAKE_CURRENT_LIST_DIR}/external/sd-card-manager" CACHE PATH
-    "Path to the reusable sd-card-manager package")
-if(NOT EXISTS "${SD_CARD_MANAGER_DIR}/components/sd_card_manager/CMakeLists.txt")
-    message(FATAL_ERROR
-        "sd-card-manager was not found at '${SD_CARD_MANAGER_DIR}'. Initialize Git submodules or set SD_CARD_MANAGER_DIR.")
-endif()
-set(EXTRA_COMPONENT_DIRS
-    "${OTA_SUITE_DIR}/components"
-    "${SD_CARD_MANAGER_DIR}/components")
+set(EXTRA_COMPONENT_DIRS "${ENG_DIR}/components")
+
+# Board: chip, flash, PSRAM, partition table and the pins of SD card, status
+# LED and RTC come from esp32-engine/boards/<BOARD>/. sdkconfig.defaults of
+# this project comes second and overrides it.
+set(BOARD "ebctester" CACHE STRING "Board folder in esp32-engine/boards")
+set(SDKCONFIG_DEFAULTS "${ENG_DIR}/boards/${BOARD}/sdkconfig.defaults;sdkconfig.defaults")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# Build only the components that main requires (directly or indirectly), so
+# leftovers of other components in the tree are ignored.
+idf_build_set_property(MINIMAL_BUILD ON)
 project(EBCTester)
-
-add_dependencies(app save-defconfig)
-
-option(EBCTESTER_PUBLISH_FIRMWARE "Publish firmware after each successful build" OFF)
-set(EBCTESTER_PUBLISH_DIR "" CACHE PATH "Local publication directory; empty uses build staging for SFTP")
-set(EBCTESTER_PUBLISH_ORIGIN "" CACHE STRING "Firmware server origin (scheme, host, optional port)")
-set(EBCTESTER_PUBLISH_URL_PATH "" CACHE STRING "Firmware server directory, e.g. /BatteryTester")
-option(EBCTESTER_SFTP_UPLOAD "Upload published firmware to an SFTP server" OFF)
-set(EBCTESTER_SFTP_HOST "" CACHE STRING "SFTP server hostname")
-set(EBCTESTER_SFTP_USER "" CACHE STRING "SFTP account name")
-set(EBCTESTER_SFTP_REMOTE_DIR "" CACHE STRING "SFTP destination directory")
-set(EBCTESTER_SFTP_PORT "22" CACHE STRING "SFTP server port")
-if(EBCTESTER_SFTP_UPLOAD AND NOT EBCTESTER_PUBLISH_FIRMWARE)
-    message(FATAL_ERROR "SFTP upload requires EBCTESTER_PUBLISH_FIRMWARE.")
-endif()
-if(EBCTESTER_PUBLISH_FIRMWARE)
-    if(EBCTESTER_SFTP_UPLOAD AND EBCTESTER_PUBLISH_DIR STREQUAL "")
-        set(EBCTESTER_PUBLISH_DIR "${CMAKE_BINARY_DIR}/firmware-publication")
-        file(MAKE_DIRECTORY "${EBCTESTER_PUBLISH_DIR}")
-    endif()
-    if(EBCTESTER_PUBLISH_DIR STREQUAL "" OR EBCTESTER_PUBLISH_ORIGIN STREQUAL "")
-        message(FATAL_ERROR "Firmware publication requires EBCTESTER_PUBLISH_ORIGIN and either SFTP upload or EBCTESTER_PUBLISH_DIR.")
-    endif()
-    if(EBCTESTER_SFTP_UPLOAD)
-        if(EBCTESTER_SFTP_HOST STREQUAL "" OR EBCTESTER_SFTP_USER STREQUAL ""
-           OR EBCTESTER_SFTP_REMOTE_DIR STREQUAL "")
-            message(FATAL_ERROR "SFTP upload requires EBCTESTER_SFTP_HOST, EBCTESTER_SFTP_USER, and EBCTESTER_SFTP_REMOTE_DIR.")
-        endif()
-        find_program(EBCTESTER_SFTP_EXECUTABLE NAMES sftp sftp.exe)
-        if(NOT EBCTESTER_SFTP_EXECUTABLE)
-            message(FATAL_ERROR "SFTP upload requires the OpenSSH sftp client.")
-        endif()
-        set(EBCTESTER_SFTP_UPLOAD_COMMAND
-            COMMAND ${CMAKE_COMMAND}
-                "-DSFTP_EXECUTABLE=${EBCTESTER_SFTP_EXECUTABLE}"
-                "-DSFTP_HOST=${EBCTESTER_SFTP_HOST}"
-                "-DSFTP_USER=${EBCTESTER_SFTP_USER}"
-                "-DSFTP_REMOTE_DIR=${EBCTESTER_SFTP_REMOTE_DIR}"
-                "-DSFTP_PORT=${EBCTESTER_SFTP_PORT}"
-                "-DDESTINATION_DIR=${EBCTESTER_PUBLISH_DIR}"
-                "-DFIRMWARE_VERSION=${PROJECT_VER}"
-                "-DFIRMWARE_PROJECT=${PROJECT_NAME}"
-                "-DCMAKE_CURRENT_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-                -P "${CMAKE_CURRENT_LIST_DIR}/cmake/upload_firmware_sftp.cmake")
-    endif()
-    add_custom_target(publish_firmware ALL
-        COMMAND ${CMAKE_COMMAND}
-            "-DPROJECT_SOURCE_DIR=${CMAKE_CURRENT_LIST_DIR}"
-            "-DOTA_SUITE_DIR=${OTA_SUITE_DIR}"
-            "-DSD_CARD_MANAGER_DIR=${SD_CARD_MANAGER_DIR}"
-            "-DDESTINATION_DIR=${EBCTESTER_PUBLISH_DIR}"
-            "-DFIRMWARE_VERSION=${PROJECT_VER}"
-            -P "${CMAKE_CURRENT_LIST_DIR}/cmake/copy_license_bundle.cmake"
-        COMMAND ${CMAKE_COMMAND}
-            "-DSOURCE_FILE=${CMAKE_BINARY_DIR}/${PROJECT_NAME}.bin"
-            "-DDESTINATION_DIR=${EBCTESTER_PUBLISH_DIR}"
-            "-DFIRMWARE_VERSION=${PROJECT_VER}"
-            "-DFIRMWARE_PROJECT=${PROJECT_NAME}"
-            "-DFIRMWARE_TARGET=${IDF_TARGET}"
-            "-DFIRMWARE_ORIGIN=${EBCTESTER_PUBLISH_ORIGIN}"
-            "-DFIRMWARE_URL_PATH=${EBCTESTER_PUBLISH_URL_PATH}"
-            -P "${OTA_SUITE_DIR}/cmake/publish_firmware.cmake"
-        ${EBCTESTER_SFTP_UPLOAD_COMMAND}
-        DEPENDS app bootloader partition_table_bin
-        COMMENT "Publishing firmware to ${EBCTESTER_PUBLISH_DIR}"
-        VERBATIM
-    )
-endif()

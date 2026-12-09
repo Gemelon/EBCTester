@@ -70,6 +70,5 @@ std::string start_plan();
 std::string abort_plan();
 std::string reset_plan();
 
-esp_err_t register_web_extensions();
 
 } // namespace test_control

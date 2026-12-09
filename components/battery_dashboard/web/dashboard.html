@@ -1,0 +1,57 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>Battery tester dashboard</h1>
+    <p data-t>Measurements from the SQLite database on the SD card — works without an Internet connection.</p>
+  </div>
+  <button class="btn" type="button" data-action="refresh" data-t>Refresh list</button>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<div class="card">
+  <div class="ebct-form" style="grid-template-columns: 1fr 2fr auto; align-items: end;">
+    <label class="field"><span data-t>Battery</span><select name="battery"></select></label>
+    <label class="field"><span data-t>Test run</span><select name="run"></select></label>
+    <div class="field"><button class="btn btn-primary" type="button" data-action="load" disabled data-t>Load data</button></div>
+  </div>
+  <div class="ebct-kpis" style="grid-template-columns: 2fr repeat(4, 1fr);">
+    <div class="ebct-kpi" style="text-align: left;">
+      <div class="label" data-t>Battery</div>
+      <div class="value" style="font-size: 18px;" data-field="battery-label">–</div>
+      <div class="unit" data-field="battery-detail">–</div>
+      <div class="unit" data-field="battery-nominal">–</div>
+    </div>
+    <div class="ebct-kpi"><div class="label" data-t>Current</div><div class="value" data-field="current">–</div><div class="unit">A</div></div>
+    <div class="ebct-kpi"><div class="label" data-t>Voltage</div><div class="value" data-field="voltage">–</div><div class="unit">V</div></div>
+    <div class="ebct-kpi"><div class="label" data-t>Capacity</div><div class="value" data-field="capacity">–</div><div class="unit">Ah</div></div>
+    <div class="ebct-kpi"><div class="label" data-t>Status</div><div><span class="badge" data-field="status">–</span></div><div class="unit" data-field="step">–</div></div>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head">
+    <h2 data-t>Voltage and current over time</h2>
+    <span class="muted" data-field="run-title"></span>
+  </div>
+  <div class="ebct-chart"><canvas data-chart="vi"></canvas></div>
+</div>
+<div class="ebct-cols-even">
+  <div class="card"><h2 data-t>Capacity over time</h2><div class="ebct-chart small"><canvas data-chart="cap"></canvas></div></div>
+  <div class="card"><h2 data-t>Capacity per segment</h2><div class="ebct-chart small"><canvas data-chart="bar"></canvas></div></div>
+</div>
+<div class="card">
+  <div class="card-head">
+    <h2 data-t>Segment timeline</h2>
+    <span class="muted" data-field="sample-info"></span>
+  </div>
+  <div class="ebct-table-wrap">
+    <table class="ebct-table">
+      <thead><tr>
+        <th>#</th><th data-t>Mode</th><th data-t>Step</th><th data-t>Cycle</th>
+        <th class="num">SP1</th><th class="num">SP2</th><th class="num">SP3</th><th class="num" data-t>Samples</th>
+        <th class="num" data-t>Capacity (Ah)</th><th data-t>Start</th><th class="num" data-t>Duration</th>
+      </tr></thead>
+      <tbody data-field="segments"><tr><td colspan="11" class="muted" data-t>No test run loaded.</td></tr></tbody>
+    </table>
+  </div>
+</div>

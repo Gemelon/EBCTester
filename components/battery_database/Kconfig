@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Thomas Stoll
+# SPDX-License-Identifier: Apache-2.0
+
+menu "EBCTester: database"
+    config BATTERY_DB_STARTUP_INTEGRITY_CHECK
+        bool "Full integrity check when the SD card is mounted"
+        default n
+        help
+            Runs PRAGMA integrity_check every time the database is opened
+            (start-up, card inserted). It reads the whole file while the SD
+            card is locked; with a large database this takes minutes, and
+            recording and the file manager have to wait ("Storage is
+            busy"). SQLite still reports damaged pages when they are read.
+endmenu

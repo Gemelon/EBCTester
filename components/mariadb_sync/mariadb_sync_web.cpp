@@ -12,15 +12,17 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "mariadb_sync_internal.h"
-extern "C" {
-#include "network_manager.h"
-}
-#include "web_interface.h"
+#include "eng_core.h"
+#include "eng_i18n.h"
+#include "eng_network.h"
+#include "eng_web.h"
 
 extern const unsigned char mariadb_html_start[] asm("_binary_mariadb_html_start");
 extern const unsigned char mariadb_html_end[] asm("_binary_mariadb_html_end");
 extern const unsigned char mariadb_js_start[] asm("_binary_mariadb_js_start");
 extern const unsigned char mariadb_js_end[] asm("_binary_mariadb_js_end");
+extern const char mariadb_de_start[] asm("_binary_mariadb_de_json_start");
+extern const char mariadb_de_end[] asm("_binary_mariadb_de_json_end");
 
 namespace mariadb_sync {
 namespace {
@@ -37,9 +39,13 @@ void common_headers(httpd_req_t *req)
 esp_err_t send_text(httpd_req_t *req, const char *status, const char *message)
 {
     common_headers(req);
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    return httpd_resp_sendstr(req, message);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, status[0] == '2' ? "message" : "error", message);
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    const esp_err_t err = eng_web_send_json(req, status, json != nullptr ? json : "{}");
+    cJSON_free(json);
+    return err;
 }
 
 const char *state_name(State state)
@@ -78,13 +84,10 @@ const char *schema_state_name(SchemaState state)
 
 esp_err_t status_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     const Settings settings = get_settings();
     const Status status = get_status();
-    network_status_t network = {};
-    network_manager_get_status(&network);
+    eng_network_status_t network = {};
+    eng_network_get_status(&network);
 
     cJSON *root = cJSON_CreateObject();
     cJSON *config = cJSON_AddObjectToObject(root, "settings");
@@ -163,60 +166,8 @@ bool printable(const std::string &value)
     return true;
 }
 
-esp_err_t settings_handler(httpd_req_t *req)
-{
-    if (!web_interface_authorize_settings_request(req)) {
-        return ESP_OK;
-    }
-    std::string body;
-    if (!read_body(req, body)) {
-        return ESP_OK;
-    }
-    cJSON *root = cJSON_ParseWithLength(body.c_str(), body.size());
-    if (root == nullptr) {
-        return send_text(req, "400 Bad Request", "Invalid JSON.");
-    }
-    Settings settings;
-    const cJSON *enabled = cJSON_GetObjectItemCaseSensitive(root, "enabled");
-    const cJSON *port = cJSON_GetObjectItemCaseSensitive(root, "port");
-    const cJSON *interval = cJSON_GetObjectItemCaseSensitive(root, "intervalMinutes");
-    std::string password;
-    bool valid = cJSON_IsBool(enabled) && cJSON_IsNumber(port) && cJSON_IsNumber(interval) &&
-                 read_string(root, "host", 63, settings.host) && read_string(root, "user", 64, settings.user) &&
-                 read_string(root, "database", 64, settings.database) &&
-                 read_string(root, "password", 64, password);
-    if (valid) {
-        settings.enabled = cJSON_IsTrue(enabled);
-        valid = port->valuedouble >= 1 && port->valuedouble <= 65535 && interval->valuedouble >= 0 &&
-                interval->valuedouble <= 1440;
-        settings.port = static_cast<uint16_t>(port->valuedouble);
-        settings.interval_minutes = static_cast<uint16_t>(interval->valuedouble);
-    }
-    cJSON_Delete(root);
-    if (!valid || settings.host.empty() || settings.user.empty() || settings.database.empty() ||
-        !printable(settings.host) || !printable(settings.user) || !printable(settings.database) ||
-        !printable(password)) {
-        return send_text(req, "400 Bad Request",
-                         "Invalid settings (server, user, database, port 1–65535, interval 0–1440).");
-    }
-    settings.password = password;
-    esp_err_t err = save_settings(settings, password.empty());
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Cannot save settings: %s", esp_err_to_name(err));
-        return send_text(req, "500 Internal Server Error", "Could not save settings.");
-    }
-    const Settings saved_settings = get_settings();
-    if (saved_settings.enabled && !saved_settings.password.empty()) {
-        (void)request(COMMAND_SCHEMA_CHECK);
-    }
-    return send_text(req, "200 OK", "MariaDB settings saved.");
-}
-
 esp_err_t migration_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_settings_request(req)) {
-        return ESP_OK;
-    }
     std::string body;
     if (!read_body(req, body)) {
         return ESP_OK;
@@ -250,9 +201,6 @@ esp_err_t migration_handler(httpd_req_t *req)
 
 esp_err_t migration_declined_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_settings_request(req)) {
-        return ESP_OK;
-    }
     const esp_err_t err = disable_after_migration_declined();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Cannot disable MariaDB after declined migration: %s", esp_err_to_name(err));
@@ -263,9 +211,6 @@ esp_err_t migration_declined_handler(httpd_req_t *req)
 
 esp_err_t start_command(httpd_req_t *req, uint32_t command, const char *accepted)
 {
-    if (!web_interface_authorize_request(req, true)) {
-        return ESP_OK;
-    }
     if (request(command) != ESP_OK) {
         const Status status = get_status();
         if (get_settings().enabled && !status.busy) {
@@ -295,35 +240,34 @@ esp_err_t full_sync_handler(httpd_req_t *req)
     return start_command(req, COMMAND_SYNC | COMMAND_FULL_SYNC, "Full transfer started.");
 }
 
-const httpd_uri_t routes[] = {
-    {.uri = "/api/mariadb/status", .method = HTTP_GET, .handler = status_handler, .user_ctx = nullptr},
-    {.uri = "/api/mariadb/settings", .method = HTTP_POST, .handler = settings_handler, .user_ctx = nullptr},
-    {.uri = "/api/mariadb/migrate", .method = HTTP_POST, .handler = migration_handler, .user_ctx = nullptr},
-    {.uri = "/api/mariadb/decline-migration", .method = HTTP_POST, .handler = migration_declined_handler, .user_ctx = nullptr},
-    {.uri = "/api/mariadb/test", .method = HTTP_POST, .handler = test_handler, .user_ctx = nullptr},
-    {.uri = "/api/mariadb/sync", .method = HTTP_POST, .handler = sync_handler, .user_ctx = nullptr},
-    {.uri = "/api/mariadb/full-sync", .method = HTTP_POST, .handler = full_sync_handler, .user_ctx = nullptr},
+#define ROUTE(path, verb, fn) {.uri = (path), .method = (verb), .handler = (fn), .access = ENG_WEB_ACCESS_PROTECTED, .user_ctx = nullptr}
+const eng_web_route_t routes[] = {
+    ROUTE("/api/mariadb/status", HTTP_GET, status_handler),
+    ROUTE("/api/mariadb/migrate", HTTP_POST, migration_handler),
+    ROUTE("/api/mariadb/decline-migration", HTTP_POST, migration_declined_handler),
+    ROUTE("/api/mariadb/test", HTTP_POST, test_handler),
+    ROUTE("/api/mariadb/sync", HTTP_POST, sync_handler),
+    ROUTE("/api/mariadb/full-sync", HTTP_POST, full_sync_handler),
 };
 
-web_interface_extension_t extension = {};
+eng_web_page_t page = {
+    .id = "mariadb-state", .title = "Backup", .placement = ENG_WEB_PLACEMENT_SETTINGS, .order = 0,
+    .html = mariadb_html_start, .html_len = 0, .js = mariadb_js_start, .js_len = 0,
+    .section = nullptr, .settings_group = "mariadb", .advanced = false,
+};
 
 } // namespace
 
 esp_err_t register_web_extension()
 {
-    extension.id = "mariadb";
-    extension.label = "MariaDB backup";
-    extension.content = mariadb_html_start;
-    extension.content_size = static_cast<size_t>(mariadb_html_end - mariadb_html_start);
-    extension.script = mariadb_js_start;
-    extension.script_size = static_cast<size_t>(mariadb_js_end - mariadb_js_start);
-    extension.routes = routes;
-    extension.route_count = sizeof(routes) / sizeof(routes[0]);
-    extension.placement = "settings";
-    esp_err_t err = web_interface_register_extension(&extension);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Cannot register MariaDB UI: %s", esp_err_to_name(err));
+    page.html_len = static_cast<size_t>(mariadb_html_end - mariadb_html_start);
+    page.js_len = static_cast<size_t>(mariadb_js_end - mariadb_js_start);
+    esp_err_t err = eng_i18n_add_catalog("de", mariadb_de_start, static_cast<size_t>(mariadb_de_end - mariadb_de_start));
+    if (err == ESP_OK) err = eng_web_register_page(&page);
+    for (size_t i = 0; err == ESP_OK && i < ENG_ARRAY_SIZE(routes); ++i) {
+        err = eng_web_register_route(&routes[i]);
     }
+    if (err != ESP_OK) ESP_LOGE(TAG, "Cannot register MariaDB page: %s", esp_err_to_name(err));
     return err;
 }
 

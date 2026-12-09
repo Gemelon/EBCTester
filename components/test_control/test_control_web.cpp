@@ -11,13 +11,16 @@
 
 #include "battery_database.h"
 #include "cJSON.h"
-#include "ebc_config.h"
+#include "eng_core.h"
+#include "eng_i18n.h"
+#include "sdkconfig.h"
 #include "ebc_link.h"
 #include "ebc_model.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "test_control_internal.h"
-#include "web_interface.h"
+#include "tester_settings.h"
+#include "eng_web.h"
 
 extern const unsigned char battery_html_start[] asm("_binary_battery_html_start");
 extern const unsigned char battery_html_end[] asm("_binary_battery_html_end");
@@ -35,8 +38,8 @@ extern const unsigned char resistance_html_start[] asm("_binary_resistance_html_
 extern const unsigned char resistance_html_end[] asm("_binary_resistance_html_end");
 extern const unsigned char resistance_js_start[] asm("_binary_resistance_js_start");
 extern const unsigned char resistance_js_end[] asm("_binary_resistance_js_end");
-extern const unsigned char validation_js_start[] asm("_binary_validation_js_start");
-extern const unsigned char validation_js_end[] asm("_binary_validation_js_end");
+extern const char tester_de_start[] asm("_binary_tester_de_json_start");
+extern const char tester_de_end[] asm("_binary_tester_de_json_end");
 extern const unsigned char tester_html_start[] asm("_binary_tester_html_start");
 extern const unsigned char tester_html_end[] asm("_binary_tester_html_end");
 extern const unsigned char tester_js_start[] asm("_binary_tester_js_start");
@@ -45,6 +48,14 @@ extern const unsigned char bridge_html_start[] asm("_binary_bridge_html_start");
 extern const unsigned char bridge_html_end[] asm("_binary_bridge_html_end");
 extern const unsigned char bridge_js_start[] asm("_binary_bridge_js_start");
 extern const unsigned char bridge_js_end[] asm("_binary_bridge_js_end");
+extern const unsigned char header_html_start[] asm("_binary_header_html_start");
+extern const unsigned char header_html_end[] asm("_binary_header_html_end");
+extern const unsigned char header_js_start[] asm("_binary_header_js_start");
+extern const unsigned char header_js_end[] asm("_binary_header_js_end");
+extern const unsigned char db_check_html_start[] asm("_binary_db_check_html_start");
+extern const unsigned char db_check_html_end[] asm("_binary_db_check_html_end");
+extern const unsigned char db_check_js_start[] asm("_binary_db_check_js_start");
+extern const unsigned char db_check_js_end[] asm("_binary_db_check_js_end");
 
 namespace test_control {
 namespace {
@@ -52,32 +63,46 @@ namespace {
 const char *TAG = "tester_web";
 constexpr size_t MAX_BODY = 2048;
 
+/* Numbers for JSON. A float goes through its shortest decimal form, so 0.1f
+ * is sent as 0.1 and not as 0.10000000149011612. */
+double json_number(float value)
+{
+    char text[24];
+    snprintf(text, sizeof(text), "%.7g", static_cast<double>(value));
+    return strtod(text, nullptr);
+}
+
+template <typename T> double json_number(T value)
+{
+    return static_cast<double>(value);
+}
+
+template <typename T> cJSON *add_number(cJSON *object, const char *name, T value)
+{
+    return cJSON_AddNumberToObject(object, name, json_number(value));
+}
+
 void common_headers(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
 }
 
-esp_err_t validation_script_handler(httpd_req_t *req)
-{
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
-    common_headers(req);
-    httpd_resp_set_type(req, "application/javascript");
-    return httpd_resp_send(req, reinterpret_cast<const char *>(validation_js_start),
-                           validation_js_end - validation_js_start);
-}
-
+/* Replies {"message": ...} for 2xx and {"error": ...} otherwise; the web
+ * interface translates both. */
 esp_err_t send_text(httpd_req_t *req, const char *status, const std::string &message)
 {
     common_headers(req);
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    return httpd_resp_sendstr(req, message.c_str());
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, status[0] == '2' ? "message" : "error", message.c_str());
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    const esp_err_t err = eng_web_send_json(req, status, json != nullptr ? json : "{}");
+    cJSON_free(json);
+    return err;
 }
 
-/* Sends an empty error as success text, otherwise 409 with the German error message. */
+/* Sends the success message, or 409 with the error message (English). */
 esp_err_t send_result(httpd_req_t *req, const std::string &error, const char *success)
 {
     return error.empty() ? send_text(req, "200 OK", success) : send_text(req, "409 Conflict", error);
@@ -172,7 +197,7 @@ cJSON *battery_json(const test_store::Battery &battery)
     cJSON_AddStringToObject(object, "serial", battery.serial_number.c_str());
     cJSON_AddStringToObject(object, "date", battery.manufactured_on.c_str());
     cJSON_AddStringToObject(object, "notes", battery.notes.c_str());
-    cJSON_AddNumberToObject(object, "capacity", battery.nominal_capacity_ah);
+    add_number(object, "capacity", battery.nominal_capacity_ah);
     return object;
 }
 
@@ -186,11 +211,28 @@ cJSON *steps_json(const std::vector<test_store::PlanStep> &steps)
     return array;
 }
 
+/* GET /api/tester/header: small state for the top bar, polled every second
+ * on every page. Model: the detected one while connected, else the
+ * configured one. */
+esp_err_t header_handler(httpd_req_t *req)
+{
+    const Settings settings = get_settings();
+    ebc_link_status_t link;
+    ebc_link_get_status(&link);
+    ebc_model_limits_t limits;
+    ebc_model_get_limits(settings.model, &limits);
+    const char *model = link.connected && link.has_model && link.model_name != nullptr
+                            ? link.model_name
+                            : (settings.model != 0 ? limits.name : "");
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "model", model);
+    cJSON_AddBoolToObject(root, "connected", link.connected);
+    add_number(root, "framesOk", link.frames_ok);
+    return send_json(req, root);
+}
+
 esp_err_t status_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     const PlanStatus plan = get_plan_status();
     const Settings settings = get_settings();
     ebc_link_status_t link;
@@ -207,11 +249,11 @@ esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(ebc, "hasModel", settings.model != 0);
     cJSON_AddBoolToObject(ebc, "autoConnect", link.auto_connect);
     cJSON_AddBoolToObject(ebc, "pending", link.command_pending);
-    cJSON_AddNumberToObject(ebc, "mode", link.frame.mode);
+    add_number(ebc, "mode", link.frame.mode);
     cJSON_AddStringToObject(ebc, "modeName", link.has_frame ? ebc_link_mode_name(link.frame.mode) : "-");
     cJSON_AddBoolToObject(ebc, "active", link.has_frame && ebc_link_mode_is_active(link.frame.mode));
-    cJSON_AddNumberToObject(ebc, "model", settings.model);
-    cJSON_AddNumberToObject(ebc, "detectedModel", link.model);
+    add_number(ebc, "model", settings.model);
+    add_number(ebc, "detectedModel", link.model);
     cJSON_AddBoolToObject(ebc, "hasDetectedModel", link.has_model);
     cJSON_AddStringToObject(ebc, "detectedModelName",
                             link.model_name == nullptr ? "Unknown" : link.model_name);
@@ -219,7 +261,7 @@ esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(ebc, "detectedModelEnabled", link.model_enabled);
     cJSON_AddBoolToObject(ebc, "detectedVersionKnown", link.model_version_known);
     cJSON_AddBoolToObject(ebc, "detectedVersionPending", link.model_version_pending);
-    cJSON_AddNumberToObject(ebc, "detectedVersion", link.firmware_version);
+    add_number(ebc, "detectedVersion", link.firmware_version);
     cJSON_AddBoolToObject(ebc, "controlEnabled", link.control_enabled);
     cJSON_AddBoolToObject(ebc, "modelMismatch", link.model_mismatch);
     ebc_model_limits_t limits;
@@ -238,28 +280,28 @@ esp_err_t status_handler(httpd_req_t *req)
     }
     cJSON_AddStringToObject(ebc, "error", connection_error.c_str());
     cJSON *model_limits = cJSON_AddObjectToObject(ebc, "limits");
-    cJSON_AddNumberToObject(model_limits, "chargeVoltage", limits.max_charge_voltage_v);
-    cJSON_AddNumberToObject(model_limits, "dischargeVoltage", limits.max_discharge_voltage_v);
-    cJSON_AddNumberToObject(model_limits, "chargeCurrent", limits.max_charge_current_a);
-    cJSON_AddNumberToObject(model_limits, "dischargeCurrent", limits.max_discharge_current_a);
-    cJSON_AddNumberToObject(model_limits, "power", limits.max_power_w);
-    cJSON_AddNumberToObject(ebc, "current", link.frame.current_a);
-    cJSON_AddNumberToObject(ebc, "voltage", link.frame.voltage_v);
-    cJSON_AddNumberToObject(ebc, "capacity", link.frame.capacity_ah);
-    cJSON_AddNumberToObject(ebc, "power", link.frame.current_a * link.frame.voltage_v);
-    cJSON_AddNumberToObject(ebc, "setpoint1", link.frame.setpoint_1);
-    cJSON_AddNumberToObject(ebc, "setpoint2", link.frame.setpoint_2);
-    cJSON_AddNumberToObject(ebc, "setpoint3", link.frame.setpoint_3);
-    cJSON_AddNumberToObject(ebc, "framesOk", link.frames_ok);
-    cJSON_AddNumberToObject(ebc, "framesBad", link.frames_bad);
-    cJSON_AddNumberToObject(ebc, "ageMs", link.last_frame_age_ms == UINT32_MAX ? -1 : link.last_frame_age_ms);
+    add_number(model_limits, "chargeVoltage", limits.max_charge_voltage_v);
+    add_number(model_limits, "dischargeVoltage", limits.max_discharge_voltage_v);
+    add_number(model_limits, "chargeCurrent", limits.max_charge_current_a);
+    add_number(model_limits, "dischargeCurrent", limits.max_discharge_current_a);
+    add_number(model_limits, "power", limits.max_power_w);
+    add_number(ebc, "current", link.frame.current_a);
+    add_number(ebc, "voltage", link.frame.voltage_v);
+    add_number(ebc, "capacity", link.frame.capacity_ah);
+    add_number(ebc, "power", link.frame.current_a * link.frame.voltage_v);
+    add_number(ebc, "setpoint1", link.frame.setpoint_1);
+    add_number(ebc, "setpoint2", link.frame.setpoint_2);
+    add_number(ebc, "setpoint3", link.frame.setpoint_3);
+    add_number(ebc, "framesOk", link.frames_ok);
+    add_number(ebc, "framesBad", link.frames_bad);
+    add_number(ebc, "ageMs", link.last_frame_age_ms == UINT32_MAX ? -1 : link.last_frame_age_ms);
 
     cJSON *run = cJSON_AddObjectToObject(root, "plan");
     cJSON_AddStringToObject(run, "state", run_state_name(plan.state));
-    cJSON_AddNumberToObject(run, "step", plan.step_index + 1);
-    cJSON_AddNumberToObject(run, "steps", settings.plan.steps.size());
-    cJSON_AddNumberToObject(run, "cycle", plan.cycle_pass);
-    cJSON_AddNumberToObject(run, "stepElapsed", plan.step_elapsed_s);
+    add_number(run, "step", plan.step_index + 1);
+    add_number(run, "steps", settings.plan.steps.size());
+    add_number(run, "cycle", plan.cycle_pass);
+    add_number(run, "stepElapsed", plan.step_elapsed_s);
     cJSON_AddStringToObject(run, "message", plan.message.c_str());
     cJSON_AddStringToObject(run, "name", settings.plan.name.c_str());
 
@@ -267,9 +309,9 @@ esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(record, "active", recorder.active);
     cJSON_AddBoolToObject(record, "failed", recorder.failed);
     cJSON_AddStringToObject(record, "runId", recorder.run_id.c_str());
-    cJSON_AddNumberToObject(record, "written", recorder.samples_written);
-    cJSON_AddNumberToObject(record, "pending", recorder.samples_pending);
-    cJSON_AddNumberToObject(record, "dropped", recorder.samples_dropped);
+    add_number(record, "written", recorder.samples_written);
+    add_number(record, "pending", recorder.samples_pending);
+    add_number(record, "dropped", recorder.samples_dropped);
     cJSON_AddStringToObject(record, "error", recorder.error.c_str());
 
     cJSON_AddStringToObject(root, "battery", settings.battery.label.c_str());
@@ -279,22 +321,19 @@ esp_err_t status_handler(httpd_req_t *req)
 
 esp_err_t settings_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     const Settings settings = get_settings();
     cJSON *root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "model", settings.model);
+    add_number(root, "model", settings.model);
     cJSON *manual = cJSON_AddObjectToObject(root, "manual");
-    cJSON_AddNumberToObject(manual, "chargeCurrent", settings.manual.charge_current_a);
-    cJSON_AddNumberToObject(manual, "chargeVoltage", settings.manual.charge_voltage_v);
-    cJSON_AddNumberToObject(manual, "chargeCutoff", settings.manual.charge_cutoff_a);
-    cJSON_AddNumberToObject(manual, "dischargeCurrent", settings.manual.discharge_current_a);
-    cJSON_AddNumberToObject(manual, "dischargeCutoff", settings.manual.discharge_cutoff_v);
-    cJSON_AddNumberToObject(manual, "dischargeMinutes", settings.manual.discharge_minutes);
-    cJSON_AddNumberToObject(manual, "power", settings.manual.power_w);
-    cJSON_AddNumberToObject(manual, "powerCutoff", settings.manual.power_cutoff_v);
-    cJSON_AddNumberToObject(manual, "powerMinutes", settings.manual.power_minutes);
+    add_number(manual, "chargeCurrent", settings.manual.charge_current_a);
+    add_number(manual, "chargeVoltage", settings.manual.charge_voltage_v);
+    add_number(manual, "chargeCutoff", settings.manual.charge_cutoff_a);
+    add_number(manual, "dischargeCurrent", settings.manual.discharge_current_a);
+    add_number(manual, "dischargeCutoff", settings.manual.discharge_cutoff_v);
+    add_number(manual, "dischargeMinutes", settings.manual.discharge_minutes);
+    add_number(manual, "power", settings.manual.power_w);
+    add_number(manual, "powerCutoff", settings.manual.power_cutoff_v);
+    add_number(manual, "powerMinutes", settings.manual.power_minutes);
     cJSON_AddBoolToObject(root, "autoConnect", settings.auto_connect);
     cJSON_AddItemToObject(root, "battery", battery_json(settings.battery));
     cJSON *plan = cJSON_AddObjectToObject(root, "plan");
@@ -305,9 +344,6 @@ esp_err_t settings_handler(httpd_req_t *req)
 
 esp_err_t model_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_settings_request(req)) {
-        return ESP_OK;
-    }
     cJSON *root = read_json(req);
     if (root == nullptr) {
         return ESP_OK;
@@ -322,7 +358,6 @@ esp_err_t model_handler(httpd_req_t *req)
 
 esp_err_t bridge_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_settings_request(req)) return ESP_OK;
     cJSON *root = read_json(req);
     if (!root) return ESP_OK;
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "enabled");
@@ -333,17 +368,16 @@ esp_err_t bridge_handler(httpd_req_t *req)
     return send_result(req, set_bridge(enabled), "Dongle bridge setting saved for the next restart.");
 }
 
-void add_uart(cJSON *parent, const char *name, const ebc_uart_config_t &uart)
+void add_uart(cJSON *parent, const char *name, int baud, int tx, int rx)
 {
     cJSON *item = cJSON_AddObjectToObject(parent, name);
-    cJSON_AddNumberToObject(item, "baud", uart.baud);
-    cJSON_AddNumberToObject(item, "tx", uart.tx_gpio);
-    cJSON_AddNumberToObject(item, "rx", uart.rx_gpio);
+    add_number(item, "baud", baud);
+    add_number(item, "tx", tx);
+    add_number(item, "rx", rx);
 }
 
 esp_err_t bridge_log_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) return ESP_OK;
     constexpr size_t MAX_ENTRIES = 48;
     uint32_t since = 0;
     char query[32];
@@ -363,26 +397,27 @@ esp_err_t bridge_log_handler(httpd_req_t *req)
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "active", stats.active);
-    cJSON_AddNumberToObject(root, "oldestSeq", stats.oldest_seq);
-    cJSON_AddNumberToObject(root, "nextSeq", stats.next_seq);
-    cJSON_AddNumberToObject(root, "nowUs", static_cast<double>(stats.now_us));
+    add_number(root, "oldestSeq", stats.oldest_seq);
+    add_number(root, "nextSeq", stats.next_seq);
+    add_number(root, "nowUs", static_cast<double>(stats.now_us));
     cJSON_AddBoolToObject(root, "more", count == MAX_ENTRIES);
     cJSON *levels = cJSON_AddArrayToObject(root, "rxLevel");
     for (const int8_t level : stats.rx_level) cJSON_AddItemToArray(levels, cJSON_CreateNumber(level));
-    if (const ebc_config_t *cfg = ebc_config_get()) {
-        cJSON *uarts = cJSON_AddObjectToObject(root, "uart");
-        add_uart(uarts, "tester", cfg->tester.tester_uart);
-        add_uart(uarts, "dongle", cfg->tester.dongle_uart);
-    }
+    cJSON *uarts = cJSON_AddObjectToObject(root, "uart");
+    ebc_link_uart_t tester_uart;
+    ebc_link_uart_t dongle_uart;
+    ebct_tester_uarts(&tester_uart, &dongle_uart);
+    add_uart(uarts, "tester", tester_uart.baud, tester_uart.tx_gpio, tester_uart.rx_gpio);
+    add_uart(uarts, "dongle", dongle_uart.baud, dongle_uart.tx_gpio, dongle_uart.rx_gpio);
     cJSON *counters = cJSON_AddArrayToObject(root, "counters");
     for (const ebc_bridge_counters_t &c : stats.counters) {
         cJSON *item = cJSON_CreateObject();
-        cJSON_AddNumberToObject(item, "bytes", c.bytes);
-        cJSON_AddNumberToObject(item, "writeErrors", c.write_errors);
-        cJSON_AddNumberToObject(item, "parityErrors", c.parity_errors);
-        cJSON_AddNumberToObject(item, "frameErrors", c.frame_errors);
-        cJSON_AddNumberToObject(item, "overflows", c.overflows);
-        cJSON_AddNumberToObject(item, "breaks", c.breaks);
+        add_number(item, "bytes", c.bytes);
+        add_number(item, "writeErrors", c.write_errors);
+        add_number(item, "parityErrors", c.parity_errors);
+        add_number(item, "frameErrors", c.frame_errors);
+        add_number(item, "overflows", c.overflows);
+        add_number(item, "breaks", c.breaks);
         cJSON_AddItemToArray(counters, item);
     }
     cJSON *list = cJSON_AddArrayToObject(root, "entries");
@@ -394,24 +429,18 @@ esp_err_t bridge_log_handler(httpd_req_t *req)
         }
         hex[entry.length * 2] = '\0';
         cJSON *item = cJSON_CreateObject();
-        cJSON_AddNumberToObject(item, "seq", entry.seq);
-        cJSON_AddNumberToObject(item, "us", static_cast<double>(entry.time_us));
-        cJSON_AddNumberToObject(item, "dir", entry.direction);
-        cJSON_AddNumberToObject(item, "flags", entry.flags);
+        add_number(item, "seq", entry.seq);
+        add_number(item, "us", static_cast<double>(entry.time_us));
+        add_number(item, "dir", entry.direction);
+        add_number(item, "flags", entry.flags);
         cJSON_AddStringToObject(item, "hex", hex);
         cJSON_AddItemToArray(list, item);
     }
     return send_json(req, root);
 }
 
-bool bridge_tab_visible()
-{
-    return ebc_link_bridge_active();
-}
-
 esp_err_t bridge_test_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, true)) return ESP_OK;
     cJSON *root = read_json(req);
     if (!root) return ESP_OK;
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "action");
@@ -439,9 +468,6 @@ esp_err_t bridge_test_handler(httpd_req_t *req)
 
 esp_err_t command_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, true)) {
-        return ESP_OK;
-    }
     cJSON *root = read_json(req);
     if (root == nullptr) {
         return ESP_OK;
@@ -475,11 +501,11 @@ esp_err_t command_handler(httpd_req_t *req)
         return send_result(req, start_charge(current, voltage, cutoff), "Starting charge (C-CV).");
     }
     if (action == "discharge_cc") {
-        return send_result(req, minutes_ok ? start_discharge_cc(current, cutoff, whole_minutes) : "Time 0â€“239 min.",
+        return send_result(req, minutes_ok ? start_discharge_cc(current, cutoff, whole_minutes) : "Time 0-239 min.",
                            "Starting discharge (D-CC).");
     }
     if (action == "discharge_cp") {
-        return send_result(req, minutes_ok ? start_discharge_cp(power, cutoff, whole_minutes) : "Time 0â€“239 min.",
+        return send_result(req, minutes_ok ? start_discharge_cp(power, cutoff, whole_minutes) : "Time 0-239 min.",
                            "Starting discharge (D-CP).");
     }
     return send_text(req, "400 Bad Request", "Unknown action.");
@@ -487,9 +513,6 @@ esp_err_t command_handler(httpd_req_t *req)
 
 esp_err_t battery_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, true)) {
-        return ESP_OK;
-    }
     cJSON *root = read_json(req);
     if (root == nullptr) {
         return ESP_OK;
@@ -525,7 +548,6 @@ esp_err_t battery_handler(httpd_req_t *req)
         return send_result(req, set_battery(loaded), "Battery loaded from database.");
     }
     if (action == "delete_db") {
-        if (!web_interface_authorize_settings_request(req)) return ESP_OK;
         if (!valid_text(label, 64) || label.empty()) {
             return send_text(req, "400 Bad Request", "Please select a battery.");
         }
@@ -564,9 +586,6 @@ esp_err_t battery_handler(httpd_req_t *req)
 
 esp_err_t catalog_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) {
-        return ESP_OK;
-    }
     std::vector<std::string> batteries;
     std::vector<std::string> plans;
     const bool ready = battery_database_is_ready();
@@ -586,9 +605,6 @@ esp_err_t catalog_handler(httpd_req_t *req)
 
 esp_err_t plan_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, true)) {
-        return ESP_OK;
-    }
     cJSON *root = read_json(req);
     if (root == nullptr) {
         return ESP_OK;
@@ -625,9 +641,6 @@ esp_err_t plan_handler(httpd_req_t *req)
 
 esp_err_t plan_action_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, true)) {
-        return ESP_OK;
-    }
     cJSON *root = read_json(req);
     if (root == nullptr) {
         return ESP_OK;
@@ -642,7 +655,7 @@ esp_err_t plan_action_handler(httpd_req_t *req)
         return send_result(req, abort_plan(), "Plan aborted; stop sent.");
     }
     if (action == "reset") {
-        return send_result(req, reset_plan(), "Planstatus zurueckgesetzt.");
+        return send_result(req, reset_plan(), "Plan status reset.");
     }
     if (action == "load_db") {
         if (name.empty() || !valid_text(name, 64)) {
@@ -677,37 +690,36 @@ esp_err_t plan_action_handler(httpd_req_t *req)
 
 esp_err_t resistance_status_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) return ESP_OK;
     const auto config = resistance_test::get_config();
     const auto status = resistance_test::get_status();
     cJSON *root = cJSON_CreateObject();
     cJSON *settings_json = cJSON_AddObjectToObject(root, "config");
     cJSON_AddBoolToObject(settings_json, "automatic", config.automatic);
     for (const auto &field : resistance_test::fields)
-        cJSON_AddNumberToObject(settings_json, field.name, config.*field.member);
+        add_number(settings_json, field.name, config.*field.member);
     cJSON_AddBoolToObject(root, "busy", status.busy);
     cJSON_AddStringToObject(root, "phase", status.phase.c_str());
     cJSON_AddStringToObject(root, "message", status.message.c_str());
     cJSON_AddStringToObject(root, "runId", status.runId.c_str());
-    cJSON_AddNumberToObject(root, "elapsed", status.elapsed);
-    cJSON_AddNumberToObject(root, "removedAh", status.removedAh);
-    cJSON_AddNumberToObject(root, "targetAh", status.targetAh);
-    cJSON_AddNumberToObject(root, "baselineVoltage", status.baselineVoltage);
-    cJSON_AddNumberToObject(root, "baselineCurrent", status.baselineCurrent);
-    cJSON_AddNumberToObject(root, "onsetUncertainty", status.onsetUncertainty);
+    add_number(root, "elapsed", status.elapsed);
+    add_number(root, "removedAh", status.removedAh);
+    add_number(root, "targetAh", status.targetAh);
+    add_number(root, "baselineVoltage", status.baselineVoltage);
+    add_number(root, "baselineCurrent", status.baselineCurrent);
+    add_number(root, "onsetUncertainty", status.onsetUncertainty);
     cJSON *results = cJSON_AddArrayToObject(root, "results");
     for (const auto &result : status.results) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddItemToArray(results, r);
         cJSON_AddBoolToObject(r, "captured", result.captured);
         cJSON_AddBoolToObject(r, "valid", result.valid);
-        cJSON_AddNumberToObject(r, "requested", result.requested);
-        cJSON_AddNumberToObject(r, "actual", result.actual);
-        if (result.epoch_ms > 0) cJSON_AddNumberToObject(r, "epochMs", static_cast<double>(result.epoch_ms));
+        add_number(r, "requested", result.requested);
+        add_number(r, "actual", result.actual);
+        if (result.epoch_ms > 0) add_number(r, "epochMs", static_cast<double>(result.epoch_ms));
         else cJSON_AddNullToObject(r, "epochMs");
-        cJSON_AddNumberToObject(r, "voltage", result.voltage);
-        cJSON_AddNumberToObject(r, "current", result.current);
-        if (result.valid) cJSON_AddNumberToObject(r, "milliohms", result.milliohms);
+        add_number(r, "voltage", result.voltage);
+        add_number(r, "current", result.current);
+        if (result.valid) add_number(r, "milliohms", result.milliohms);
         else cJSON_AddNullToObject(r, "milliohms");
         cJSON_AddStringToObject(r, "error", result.error.c_str());
     }
@@ -716,13 +728,12 @@ esp_err_t resistance_status_handler(httpd_req_t *req)
 
 esp_err_t resistance_action_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, true)) return ESP_OK;
     cJSON *root = read_json(req);
     if (root == nullptr) return ESP_OK;
     const std::string action = get_string(root, "action");
     if (action == "abort") {
         cJSON_Delete(root);
-        return send_result(req, abort_resistance(), "Abbruch angefordert; Stoppbestaetigung abwarten.");
+        return send_result(req, abort_resistance(), "Abort requested; waiting for stop confirmation.");
     }
     const cJSON *input = cJSON_GetObjectItemCaseSensitive(root, "config");
     const cJSON *automatic = cJSON_GetObjectItemCaseSensitive(input, "automatic");
@@ -743,7 +754,6 @@ esp_err_t resistance_action_handler(httpd_req_t *req)
 
 esp_err_t resistance_history_handler(httpd_req_t *req)
 {
-    if (!web_interface_authorize_request(req, false)) return ESP_OK;
     cJSON *root = cJSON_CreateArray();
     if (root == nullptr) return send_text(req, "500 Internal Server Error", "Not enough memory for history.");
     const esp_err_t err = battery_database_execute([](sqlite3 *db, void *context) {
@@ -780,7 +790,7 @@ esp_err_t resistance_history_handler(httpd_req_t *req)
                             if (sqlite3_column_type(results, col) == SQLITE_NULL) cJSON_AddNullToObject(item, keys[col]);
                             else if (col == 1 || col == 10)
                                 cJSON_AddStringToObject(item, keys[col], reinterpret_cast<const char *>(sqlite3_column_text(results, col)));
-                            else cJSON_AddNumberToObject(item, keys[col], sqlite3_column_double(results, col));
+                            else add_number(item, keys[col], sqlite3_column_double(results, col));
                         }
                         cJSON_AddItemToArray(items, item);
                     }
@@ -809,71 +819,164 @@ esp_err_t resistance_history_handler(httpd_req_t *req)
     return send_json(req, root);
 }
 
-const httpd_uri_t resistance_routes[] = {
-    {.uri = "/api/tester/resistance", .method = HTTP_GET, .handler = resistance_status_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/resistance", .method = HTTP_POST, .handler = resistance_action_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/resistance/history", .method = HTTP_GET, .handler = resistance_history_handler, .user_ctx = nullptr},
-};
-
-const httpd_uri_t battery_routes[] = {
-    {.uri = "/api/tester/battery", .method = HTTP_POST, .handler = battery_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/catalog", .method = HTTP_GET, .handler = catalog_handler, .user_ctx = nullptr},
-};
-const httpd_uri_t manual_routes[] = {
-    {.uri = "/ui/tester/validation.js", .method = HTTP_GET, .handler = validation_script_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/status", .method = HTTP_GET, .handler = status_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/settings", .method = HTTP_GET, .handler = settings_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/command", .method = HTTP_POST, .handler = command_handler, .user_ctx = nullptr},
-};
-const httpd_uri_t auto_routes[] = {
-    {.uri = "/api/tester/plan", .method = HTTP_POST, .handler = plan_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/plan/action", .method = HTTP_POST, .handler = plan_action_handler, .user_ctx = nullptr},
-};
-const httpd_uri_t tester_routes[] = {
-    {.uri = "/api/tester/bridge", .method = HTTP_POST, .handler = bridge_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/model", .method = HTTP_POST, .handler = model_handler, .user_ctx = nullptr},
-};
-const httpd_uri_t bridge_routes[] = {
-    {.uri = "/api/tester/bridge/log", .method = HTTP_GET, .handler = bridge_log_handler, .user_ctx = nullptr},
-    {.uri = "/api/tester/bridge/test", .method = HTTP_POST, .handler = bridge_test_handler, .user_ctx = nullptr},
-};
-
-web_interface_extension_t extensions[6] = {};
-
-} // namespace
-
-esp_err_t register_web_extensions()
+const char *check_state_name(battery_database_check_state_t state)
 {
-    extensions[0] = {"battery", "Battery", battery_html_start,
-                     static_cast<size_t>(battery_html_end - battery_html_start), battery_js_start,
-                     static_cast<size_t>(battery_js_end - battery_js_start), battery_routes,
-                     sizeof(battery_routes) / sizeof(battery_routes[0]), "tab", nullptr};
-    extensions[1] = {"manual", "Manual", manual_html_start, static_cast<size_t>(manual_html_end - manual_html_start),
-                     manual_js_start, static_cast<size_t>(manual_js_end - manual_js_start), manual_routes,
-                     sizeof(manual_routes) / sizeof(manual_routes[0]), "tab", nullptr};
-    extensions[2] = {"auto", "Automatic", auto_html_start, static_cast<size_t>(auto_html_end - auto_html_start),
-                     auto_js_start, static_cast<size_t>(auto_js_end - auto_js_start), auto_routes,
-                     sizeof(auto_routes) / sizeof(auto_routes[0]), "tab", nullptr};
-    extensions[3] = {"resistance", "Internal resistance", resistance_html_start,
-                     static_cast<size_t>(resistance_html_end - resistance_html_start), resistance_js_start,
-                     static_cast<size_t>(resistance_js_end - resistance_js_start), resistance_routes,
-                     sizeof(resistance_routes) / sizeof(resistance_routes[0]), "tab", nullptr};
-    extensions[4] = {"tester", "EBC tester", tester_html_start,
-                     static_cast<size_t>(tester_html_end - tester_html_start), tester_js_start,
-                     static_cast<size_t>(tester_js_end - tester_js_start), tester_routes,
-                     sizeof(tester_routes) / sizeof(tester_routes[0]), "settings", nullptr};
-    extensions[5] = {"bridge", "Bridge log", bridge_html_start,
-                     static_cast<size_t>(bridge_html_end - bridge_html_start), bridge_js_start,
-                     static_cast<size_t>(bridge_js_end - bridge_js_start), bridge_routes,
-                     sizeof(bridge_routes) / sizeof(bridge_routes[0]), "tab", bridge_tab_visible};
-    for (const web_interface_extension_t &extension : extensions) {
-        const esp_err_t err = web_interface_register_extension(&extension);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Cannot register %s UI: %s", extension.id, esp_err_to_name(err));
+    switch (state) {
+    case BATTERY_DB_CHECK_RUNNING: return "running";
+    case BATTERY_DB_CHECK_OK: return "ok";
+    case BATTERY_DB_CHECK_DAMAGED: return "damaged";
+    case BATTERY_DB_CHECK_CANCELLED: return "cancelled";
+    case BATTERY_DB_CHECK_FAILED: return "failed";
+    default: return "none";
+    }
+}
+
+/* GET /api/tester/db-check: state of the integrity check and whether it can start. */
+esp_err_t db_check_status_handler(httpd_req_t *req)
+{
+    battery_database_check_status_t status;
+    battery_database_get_check_status(&status);
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr) {
+        return send_text(req, "500 Internal Server Error", "Could not create response.");
+    }
+    cJSON_AddStringToObject(root, "state", check_state_name(status.state));
+    add_number(root, "percent", status.percent);
+    add_number(root, "elapsedS", status.elapsed_s);
+    add_number(root, "problems", status.problems);
+    add_number(root, "finishedAt", status.finished_at);
+    add_number(root, "databaseSize", status.database_size);
+    cJSON_AddStringToObject(root, "message", status.message);
+    const char *blocked = battery_database_check_blocked_reason();
+    cJSON_AddBoolToObject(root, "canStart", blocked == nullptr);
+    cJSON_AddStringToObject(root, "blockedReason", blocked != nullptr ? blocked : "");
+    return send_json(req, root);
+}
+
+/* POST /api/tester/db-check {"action":"start"|"cancel"} */
+esp_err_t db_check_action_handler(httpd_req_t *req)
+{
+    cJSON *root = read_json(req);
+    if (root == nullptr) {
+        return ESP_OK;
+    }
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "action");
+    const std::string action = cJSON_IsString(item) ? item->valuestring : "";
+    cJSON_Delete(root);
+    if (action == "cancel") {
+        battery_database_check_cancel();
+        return send_text(req, "200 OK", "Cancelling the check ...");
+    }
+    if (action != "start") {
+        return send_text(req, "400 Bad Request", "Unknown action.");
+    }
+    const char *reason = nullptr;
+    const esp_err_t err = battery_database_check_start(&reason);
+    if (err != ESP_OK) {
+        return send_text(req, "409 Conflict", reason != nullptr ? reason : "The check cannot start now.");
+    }
+    return send_text(req, "200 OK", "Database check started.");
+}
+
+#define ROUTE(path, verb, fn) {.uri = (path), .method = (verb), .handler = (fn), .access = ENG_WEB_ACCESS_PROTECTED, .user_ctx = nullptr}
+
+const eng_web_route_t routes[] = {
+    ROUTE("/api/tester/status", HTTP_GET, status_handler),
+    ROUTE("/api/tester/header", HTTP_GET, header_handler),
+    ROUTE("/api/tester/settings", HTTP_GET, settings_handler),
+    ROUTE("/api/tester/command", HTTP_POST, command_handler),
+    ROUTE("/api/tester/battery", HTTP_POST, battery_handler),
+    ROUTE("/api/tester/catalog", HTTP_GET, catalog_handler),
+    ROUTE("/api/tester/plan", HTTP_POST, plan_handler),
+    ROUTE("/api/tester/plan/action", HTTP_POST, plan_action_handler),
+    ROUTE("/api/tester/resistance", HTTP_GET, resistance_status_handler),
+    ROUTE("/api/tester/resistance", HTTP_POST, resistance_action_handler),
+    ROUTE("/api/tester/resistance/history", HTTP_GET, resistance_history_handler),
+    ROUTE("/api/tester/model", HTTP_POST, model_handler),
+    ROUTE("/api/tester/bridge", HTTP_POST, bridge_handler),
+    ROUTE("/api/tester/bridge/log", HTTP_GET, bridge_log_handler),
+    ROUTE("/api/tester/bridge/test", HTTP_POST, bridge_test_handler),
+    ROUTE("/api/tester/db-check", HTTP_GET, db_check_status_handler),
+    ROUTE("/api/tester/db-check", HTTP_POST, db_check_action_handler),
+};
+
+#define PAGE(var, page_id, page_title, place, ord, name)                                        \
+    eng_web_page_t var = {.id = (page_id), .title = (page_title), .placement = (place),          \
+                          .order = (ord), .html = name##_html_start,                             \
+                          .html_len = static_cast<size_t>(name##_html_end - name##_html_start),  \
+                          .js = name##_js_start,                                                 \
+                          .js_len = static_cast<size_t>(name##_js_end - name##_js_start),        \
+                          .section = SECTION, .settings_group = nullptr, .advanced = false}
+
+constexpr const char *SECTION = "tester";
+const eng_web_section_t section = {.id = SECTION, .title = "Tester", .order = 10};
+
+PAGE(battery_page, "battery", "Battery", ENG_WEB_PLACEMENT_TAB, 20, battery);
+PAGE(manual_page, "manual", "Manual", ENG_WEB_PLACEMENT_TAB, 30, manual);
+PAGE(auto_page, "auto", "Automatic", ENG_WEB_PLACEMENT_TAB, 40, auto);
+PAGE(resistance_page, "resistance", "Internal resistance", ENG_WEB_PLACEMENT_TAB, 50, resistance);
+PAGE(bridge_page, "bridge", "Bridge log", ENG_WEB_PLACEMENT_TAB, 70, bridge);
+PAGE(tester_page, "tester-settings", "EBC tester", ENG_WEB_PLACEMENT_SETTINGS, 0, tester);
+PAGE(header_page, "tester-header", "Tester", ENG_WEB_PLACEMENT_HEADER, 0, header);
+PAGE(db_check_page, "db-check", "SD database", ENG_WEB_PLACEMENT_SETTINGS, 10, db_check);
+
+esp_err_t tester_web_init()
+{
+    /* Settings extension: model selection, inside the tester's settings card. */
+    tester_page.section = nullptr;
+    tester_page.settings_group = "tester";
+    header_page.section = nullptr;
+    /* Settings card "SD database": integrity check (own card, also in bridge mode). */
+    db_check_page.section = nullptr;
+    esp_err_t err = eng_i18n_add_catalog("de", tester_de_start, static_cast<size_t>(tester_de_end - tester_de_start));
+    if (err == ESP_OK) err = eng_web_register_section(&section);
+    /* Top bar: logo, tester model, flash of the dot for every valid frame. */
+    if (err == ESP_OK) err = eng_web_register_page(&header_page);
+    if (err == ESP_OK) err = eng_web_register_page(&db_check_page);
+    for (size_t i = 0; err == ESP_OK && i < ENG_ARRAY_SIZE(routes); ++i) {
+        err = eng_web_register_route(&routes[i]);
+    }
+    return err;
+}
+
+/* Pages are registered in start: stored settings are loaded after all init
+ * calls, and the bridge setting decides which pages exist. */
+esp_err_t tester_web_start()
+{
+    const bool bridge = eng_settings_get_bool("tester", "bridge");
+    eng_web_page_t *const normal[] = {&battery_page, &manual_page, &auto_page, &resistance_page, &tester_page};
+    eng_web_page_t *const bridged[] = {&bridge_page, &tester_page};
+    const size_t count = bridge ? ENG_ARRAY_SIZE(bridged) : ENG_ARRAY_SIZE(normal);
+    for (size_t i = 0; i < count; ++i) {
+        eng_web_page_t *page = bridge ? bridged[i] : normal[i];
+        const esp_err_t err = eng_web_register_page(page);
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { /* already registered after a restart of the module */
+            ESP_LOGE(TAG, "Cannot register page %s: %s", page->id, esp_err_to_name(err));
             return err;
         }
     }
     return ESP_OK;
 }
 
+const char *const tester_web_deps[] = {"web", "i18n", "tester", nullptr};
+
+eng_module_t tester_web_module = {
+    .name = "tester_web",
+    .title = "Tester web pages",
+    .depends = tester_web_deps,
+    .init = tester_web_init,
+    .start = tester_web_start,
+    .stop = nullptr,
+    .describe = nullptr,
+    .can_disable = false,
+    .off_by_default = false,
+    .hardware = false,
+    .pins = nullptr,
+    .next_registered = nullptr,
+    .state = ENG_MODULE_REGISTERED,
+    .error = ESP_OK,
+};
+ENG_MODULE_REGISTER(tester_web_module);
+
+} // namespace
 } // namespace test_control

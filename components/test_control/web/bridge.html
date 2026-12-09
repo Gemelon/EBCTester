@@ -1,0 +1,60 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>PC dongle bridge</h1>
+    <p data-t>Bytes forwarded unchanged between the tester (UART1) and the PC dongle (UART2). Bytes are grouped per frame; times are device uptime.</p>
+  </div>
+  <span class="badge" data-field="state" data-t>Loading</span>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<div class="ebct-cols-even">
+  <div class="card">
+    <h2 data-t>Interfaces</h2>
+    <dl class="facts">
+      <dt data-t>Tester UART1</dt><dd data-field="uart-tester">–</dd>
+      <dt data-t>Dongle UART2</dt><dd data-field="uart-dongle">–</dd>
+      <dt data-t>RX level from tester</dt><dd data-field="level-tester">–</dd>
+      <dt data-t>RX level from dongle</dt><dd data-field="level-dongle">–</dd>
+    </dl>
+    <p></p>
+    <p data-t>An idle UART line is high. A permanently low RX pin points to missing power on the other side, a missing connection or swapped TX/RX lines.</p>
+  </div>
+  <div class="card">
+    <h2 data-t>Counters</h2>
+    <div class="ebct-table-wrap">
+      <table class="ebct-table">
+        <thead><tr><th data-t>Received from</th><th data-t>Bytes</th><th data-t>Parity</th><th data-t>Framing</th><th data-t>Overflow</th><th>Break</th><th data-t>Write failed</th></tr></thead>
+        <tbody data-field="counters"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<div class="card">
+  <h2 data-t>Diagnostics</h2>
+  <p data-t>Sends test bytes directly from EBCTester to check each interface separately. A connect command should make the tester answer with status frames (Tester → PC). The test text should appear in a terminal program on the dongle's COM port (9600 baud, 8 data bits, odd parity, 1 stop bit). Do not send commands while the PC software is controlling the tester.</p>
+  <div class="ebct-actions">
+    <button class="btn btn-small" type="button" data-test="connect" disabled data-t>Send connect to tester</button>
+    <button class="btn btn-small" type="button" data-test="disconnect" disabled data-t>Send disconnect to tester</button>
+    <button class="btn btn-small" type="button" data-test="dongle" disabled data-t>Send test text to PC</button>
+    <span class="muted" data-field="test-result"></span>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head">
+    <h2 data-t>Communication log</h2>
+    <div class="ebct-actions">
+      <button class="btn btn-small" type="button" data-action="pause" data-t>Pause</button>
+      <button class="btn btn-small" type="button" data-action="clear" data-t>Clear view</button>
+      <button class="btn btn-small" type="button" data-action="download" data-t>Download log</button>
+    </div>
+  </div>
+  <p data-t>Status frames (19 bytes) come from the tester, commands (10 bytes) from the PC. "RX error" marks bytes received after a parity, framing, overflow or break event; this usually indicates a wrong baud rate, parity or wiring. The device keeps the last 256 lines; the view keeps the last 2000.</p>
+  <div class="ebct-table-wrap" data-field="scroll" style="max-height: 60vh; overflow-y: auto;">
+    <table class="ebct-table mono" style="font-size: 12.5px;">
+      <thead><tr><th>#</th><th data-t>Time (s)</th><th>&Delta; (ms)</th><th data-t>Direction</th><th data-t>Bytes</th><th data-t>Data (hex)</th><th data-t>Interpretation</th></tr></thead>
+      <tbody data-field="log"></tbody>
+    </table>
+  </div>
+</div>

@@ -1,0 +1,64 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>Test run management</h1>
+    <p data-t>Manage recorded test runs on the SD card. Running tests are protected.</p>
+  </div>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<form class="card" data-form="filter">
+  <div class="ebct-form">
+    <label class="field"><span data-t>Search</span><input type="search" name="search" maxlength="100"></label>
+    <label class="field"><span data-t>Battery</span><select name="battery"></select></label>
+    <label class="field"><span data-t>Status</span>
+      <select name="status">
+        <option value="" data-t>All</option>
+        <option value="RUNNING" data-t>Running</option>
+        <option value="COMPLETED" data-t>Completed</option>
+        <option value="STOPPED" data-t>Stopped</option>
+        <option value="INTERRUPTED" data-t>Interrupted</option>
+        <option value="ERROR" data-t>Error</option>
+      </select></label>
+    <label class="field"><span data-t>From date</span><input type="date" name="from"></label>
+    <label class="field"><span data-t>Through date</span><input type="date" name="to"></label>
+  </div>
+  <div class="ebct-actions">
+    <button class="btn btn-primary" type="submit" data-action="apply" data-t>Apply filters</button>
+    <button class="btn" type="button" data-action="reset" data-t>Reset filters</button>
+    <button class="btn" type="button" data-action="refresh" data-t>Refresh list</button>
+  </div>
+</form>
+<div class="card">
+  <div class="ebct-actions">
+    <button class="btn btn-primary" type="button" data-action="rename" disabled data-t>Rename</button>
+    <button class="btn btn-danger" type="button" data-action="delete" disabled data-t>Delete</button>
+    <span class="muted" data-field="selection"></span>
+  </div>
+  <p></p>
+  <div class="ebct-table-wrap">
+    <table class="ebct-table">
+      <thead><tr><th></th><th data-t>Name</th><th data-t>Battery</th><th data-t>Date</th><th data-t>Test plan</th><th data-t>Status</th></tr></thead>
+      <tbody data-field="rows"></tbody>
+    </table>
+  </div>
+  <p></p>
+  <div class="ebct-actions">
+    <button class="btn btn-small" type="button" data-action="previous" disabled data-t>Previous</button>
+    <span data-field="page"></span>
+    <button class="btn btn-small" type="button" data-action="next" disabled data-t>Next</button>
+  </div>
+  <p></p>
+  <p data-t>Names and deletions apply to the SD database only. Existing MariaDB backups remain unchanged.</p>
+</div>
+<dialog data-field="dialog" class="card" style="max-width: 460px;">
+  <form method="dialog" data-form="name">
+    <label class="field"><span data-t>Name</span><input type="text" name="name" maxlength="400" autocomplete="off">
+      <small data-t>Up to 100 characters. Leave empty to restore the default name.</small></label>
+    <div class="ebct-actions">
+      <button class="btn btn-primary" type="submit" data-t>Save</button>
+      <button class="btn" type="button" data-action="cancel" data-t>Cancel</button>
+    </div>
+  </form>
+</dialog>

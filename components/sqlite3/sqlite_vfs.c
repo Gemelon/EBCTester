@@ -22,6 +22,21 @@
 
 static const char *TAG = "sqlite_vfs";
 
+static void (*volatile io_hook)(size_t bytes_read);
+
+void sqlite_esp_set_io_hook(void (*hook)(size_t bytes_read))
+{
+    io_hook = hook;
+}
+
+static inline void report_io(size_t bytes_read)
+{
+    void (*hook)(size_t) = io_hook;
+    if (hook != NULL) {
+        hook(bytes_read);
+    }
+}
+
 typedef struct {
     sqlite3_file base;
     int fd;
@@ -39,6 +54,7 @@ static int vfs_close(sqlite3_file *file)
 
 static int vfs_read(sqlite3_file *file, void *buffer, int amount, sqlite3_int64 offset)
 {
+    report_io(amount > 0 ? (size_t)amount : 0);
     sqlite_vfs_file_t *sqlite_file = (sqlite_vfs_file_t *)file;
     // FATFS extends files opened for writing when seeking past EOF, so never seek there.
     struct stat file_stat;
@@ -87,6 +103,7 @@ static int vfs_read(sqlite3_file *file, void *buffer, int amount, sqlite3_int64 
 static int vfs_write(sqlite3_file *file, const void *buffer, int amount,
                      sqlite3_int64 offset)
 {
+    report_io(0);
     sqlite_vfs_file_t *sqlite_file = (sqlite_vfs_file_t *)file;
     // A seek past EOF would extend the FATFS file with undefined content; zero-fill instead.
     struct stat file_stat;

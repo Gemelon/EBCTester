@@ -9,7 +9,11 @@
 [![Languages](https://img.shields.io/github/languages/count/Gemelon/EBCTester)](https://github.com/Gemelon/EBCTester)
 [![License](https://img.shields.io/github/license/Gemelon/EBCTester)](LICENSE)
 
-> EBCTester V2 is the current stable release line.
+> EBCTester V2 is the current stable release line. The branch
+> `ESP32-Engine-Version` contains version 3, a rewrite on top of
+> [ESP32 Engine](https://github.com/Gemelon/ESP32-Engine). It is in testing;
+> see [Version 3](#version-3-esp32-engine). The rest of this README describes
+> version 2.
 
 <p align="center">
   <img src="docs/images/readme-logo.png" alt="EBCTester logo" width="720">
@@ -25,6 +29,38 @@ Wi-Fi network.
 
 Install EBCTester firmware directly from your browser with the
 [WebFlasher](https://gemelon.github.io/EBCTester/).
+
+## Version 3 (ESP32 Engine)
+
+Version 3 keeps the tester functions of version 2 and moves everything else
+(Wi-Fi, login, settings, storage, updates, languages, LED, RTC) to ESP32
+Engine. Architecture: [docs/ARCHITECTURE_V3.md](docs/ARCHITECTURE_V3.md).
+
+Build and install by USB (ESP-IDF v6.0.1, in an ESP-IDF terminal):
+
+    git submodule update --init --recursive
+    idf.py build
+    idf.py -p COM5 erase-flash      # first installation of version 3 only
+    idf.py -p COM5 flash monitor
+
+The build uses the ESP32 Engine version the submodule `external/esp32-engine`
+points to. While developing the engine at the same time, set the
+environment variable `ESP32_ENGINE_DIR` to the engine working copy; every
+build then uses it directly, including uncommitted changes:
+
+    setx ESP32_ENGINE_DIR "D:\path\to\ESP32-Engine"   # once; new terminals see it
+
+`idf.py build` prints `ESP32 Engine: <path>` so you can see which one is
+used. After setting or removing the variable run `idf.py reconfigure` once.
+GitHub Actions does not set it and always builds the submodule version.
+
+`erase-flash` is needed once because the partition table changed; it also
+deletes the settings of version 2. The SD card and its database are not
+touched.
+
+After the first start the device opens the access point `EBCTester-XXXX` (last four digits of the MAC address)
+(password `ebctester`). The web login password is also `ebctester`; change
+both in Administration → Settings.
 
 ## User manuals
 

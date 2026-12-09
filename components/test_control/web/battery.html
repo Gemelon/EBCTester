@@ -1,0 +1,43 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>Battery</h1>
+    <p data-t>Details of the next battery to test. They are stored with each test run in the SD database. Empty fields do not overwrite existing values.</p>
+  </div>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<div class="ebct-cols">
+  <form class="card" data-form="battery" autocomplete="off">
+    <h2 data-t>Current battery</h2>
+    <div class="ebct-form">
+      <label class="field"><span data-t>Label</span>
+        <input type="text" name="label" maxlength="64" data-t-placeholder="e.g. LiFePO4 cell 07"></label>
+      <label class="field"><span data-t>Manufacturer</span><input type="text" name="manufacturer" maxlength="64"></label>
+      <label class="field"><span data-t>Serial number</span><input type="text" name="serial" maxlength="64"></label>
+      <label class="field"><span data-t>Manufacture date</span>
+        <input type="date" name="date" min="1990-01-01" max="2100-12-31"></label>
+      <label class="field"><span data-t>Nominal capacity (Ah)</span>
+        <input type="number" name="capacity" min="0" max="10000" step="0.001"></label>
+      <label class="field wide"><span data-t>Notes</span>
+        <textarea name="notes" rows="3" maxlength="255"></textarea>
+        <small><span data-field="notes-count">0</span>/255</small></label>
+    </div>
+    <div class="ebct-actions">
+      <button class="btn btn-primary" type="submit" data-t>Apply</button>
+      <button class="btn" type="button" data-action="save-db" data-t>Apply and save to database</button>
+      <button class="btn" type="button" data-action="new" data-t>New battery</button>
+      <button class="btn btn-danger-outline" type="button" data-action="delete" disabled data-t>Delete battery</button>
+    </div>
+  </form>
+  <div class="card">
+    <h2 data-t>Saved batteries</h2>
+    <p data-t>Batteries from the SQLite database on the SD card.</p>
+    <label class="field"><span data-t>Select battery</span><select name="list" size="10"></select></label>
+    <div class="ebct-actions">
+      <button class="btn btn-primary" type="button" data-action="load" data-t>Load</button>
+      <button class="btn" type="button" data-action="refresh" data-t>Refresh list</button>
+    </div>
+  </div>
+</div>

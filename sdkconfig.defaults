@@ -1,34 +1,61 @@
-# This file was generated using idf.py save-defconfig or menuconfig [D] key. It can be edited manually.
-# Espressif IoT Development Framework (ESP-IDF) 6.0.1 Project Minimal Configuration
+# SPDX-FileCopyrightText: 2026 Thomas Stoll
+# SPDX-License-Identifier: Apache-2.0
 #
-# default:
+# Project settings of EBCTester. Chip, flash, PSRAM, partition table and the
+# pins of SD card, status LEDs and RTC come from the board file
+# (esp32-engine/boards/ebctester, see BOARD in CMakeLists.txt).
+
 CONFIG_IDF_TARGET="esp32s3"
-CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_PARTITION_TABLE_CUSTOM=y
+
+# Engine defaults
+CONFIG_ENG_DEVICE_NAME="EBCTester"
+CONFIG_ENG_NETWORK_AP_PASSWORD="ebctester"
+CONFIG_ENG_WEB_PASSWORD="ebctester"
+CONFIG_ENG_WEB_FOOTER_COPYRIGHT="© 2026 Thomas Stoll"
+CONFIG_ENG_WEB_START_PAGE="dashboard"
+CONFIG_ENG_WEB_MAX_ROUTES=96
+CONFIG_ENG_WEB_MAX_PAGES=32
+CONFIG_ENG_WEB_MAX_SECTIONS=8
+# SQLite queries and JSON responses run in the HTTP server task.
+CONFIG_ENG_WEB_STACK_SIZE=16384
+
+# Maker mode for self-built devices (GPIO 47 decides on the first start;
+# pins on Administration -> Hardware). Off for now:
+# CONFIG_ENG_MAKER_MODE=y
+
+# Firmware updates: release channel of EBCTester 3 (EBCTester.json).
+# 2.x devices read firmware.json and never see version 3; the change of the
+# partition table needs a USB flash anyway.
+CONFIG_ENG_OTA_URL="https://ebctester.gemelon.de/EBCTester.json"
+
+# Cookies and the CSRF header need more than the default header length.
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_HTTPD_MAX_URI_LEN=512
+
+# Long UTF-8 file names on the SD card, buffers in PSRAM
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
+CONFIG_FATFS_USE_DYN_BUFFERS=y
+
+# PSRAM for SQLite, JSON and the bridge log
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
+
+# HTTPS (updates, MQTT over TLS) checks certificate dates.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# EBCTester hardware (see components/ebc_link/Kconfig)
 CONFIG_EBC_TESTER_UART_TX_GPIO=10
 CONFIG_EBC_TESTER_UART_RX_GPIO=11
-CONFIG_COMPILER_OPTIMIZATION_SIZE=y
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCT=y
-CONFIG_SPIRAM_IGNORE_NOTFOUND=y
-CONFIG_FATFS_API_ENCODING_UTF_8=y
-CONFIG_MBEDTLS_HAVE_TIME_DATE=y
-CONFIG_OTA_SUITE_AP_SSID_PREFIX="ebct"
-CONFIG_OTA_SUITE_AP_PASSWORD="ebctester"
-CONFIG_OTA_SUITE_STATUS_LED_ENABLE=y
-CONFIG_OTA_SUITE_UPDATE_MANIFEST_URL="https://ebctester.gemelon.de/firmware.json"
-CONFIG_OTA_SUITE_WEB_SD_LANGUAGES=y
-CONFIG_OTA_SUITE_WEB_PRIMARY_TABS="dashboard,battery,manual,auto,resistance"
-CONFIG_OTA_SUITE_WEB_ACTIVITY_URL="/api/tester/status"
-CONFIG_OTA_SUITE_WEB_TAB_ORDER="dashboard,battery,manual,auto,resistance,overview,test-runs,sd-card,updates,settings,debug"
-CONFIG_SD_CARD_MANAGER_GPIO_CARD_DETECT=13
-CONFIG_SD_CARD_MANAGER_GPIO_CLK=6
-CONFIG_SD_CARD_MANAGER_GPIO_CMD=7
-CONFIG_SD_CARD_MANAGER_GPIO_D0=5
-CONFIG_SD_CARD_MANAGER_GPIO_D2=18
-CONFIG_SD_CARD_MANAGER_GPIO_D3=17
-CONFIG_SD_CARD_MANAGER_GPIO_SPI_MISO=5
-CONFIG_SD_CARD_MANAGER_GPIO_SPI_MOSI=7
-CONFIG_SD_CARD_MANAGER_GPIO_SPI_CS=17
-CONFIG_SD_CARD_MANAGER_GPIO_SPI_CLK=6
+CONFIG_EBC_DONGLE_UART_TX_GPIO=9
+CONFIG_EBC_DONGLE_UART_RX_GPIO=8
+
+# EBCTester look (built-in skin from main/brand)
+CONFIG_ENG_SKINS_DEFAULT="ebctester"
+
+# mDNS without its console commands (no console in this firmware)
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n

@@ -2,4 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 dependencies:
+  idf: ">=6.0"
+  espressif/cjson: "1.7.19~2"
   espressif/mqtt: "^1.1.0"

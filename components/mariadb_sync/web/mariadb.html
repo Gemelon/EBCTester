@@ -1,0 +1,41 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<h3 data-t>Backup</h3>
+<p class="muted" data-t>Measurements are stored locally on the SD card and copied to MariaDB when Wi-Fi is connected. Previously transferred data is not duplicated.</p>
+<div class="banner" data-field="schema" hidden style="flex-direction: column; align-items: flex-start;">
+  <strong data-t>MariaDB database structure needs attention</strong>
+  <span data-field="schema-message"></span>
+  <span data-t>Create or repair the required tables and indexes now?</span>
+  <div class="actions">
+    <button class="btn btn-primary" type="button" data-action="migrate-open" data-t>Set up database structure</button>
+    <button class="btn" type="button" data-action="decline" data-t>No, disable MariaDB</button>
+  </div>
+</div>
+<dl class="facts ebct-narrow">
+  <dt data-t>State</dt><dd><span class="badge" data-field="state">–</span> <span data-field="status-text"></span></dd>
+  <dt data-t>Last successful backup</dt><dd data-field="last-success">–</dd>
+  <dt data-t>Last transfer</dt><dd data-field="last-result">–</dd>
+  <dt data-t>Server</dt><dd data-field="server">–</dd>
+</dl>
+<p></p>
+<div class="actions">
+  <button class="btn" type="button" data-action="test" data-t>Test connection</button>
+  <button class="btn" type="button" data-action="sync" data-t>Sync now</button>
+  <button class="btn" type="button" data-action="full-sync" data-t>Transfer everything again</button>
+</div>
+<p class="muted" data-field="manual-hint" data-t>Test and manual transfer are available while automatic backup is off.</p>
+<p class="muted" data-t>The MariaDB connection is unencrypted (use only on a trusted home network). The password is stored on the device and is not displayed. Test runs deleted locally remain in MariaDB.</p>
+<dialog data-field="dialog" class="card" style="max-width: 480px;">
+  <form data-form="migration" autocomplete="off">
+    <h2 data-t>One-time MariaDB schema setup</h2>
+    <p data-t>Creating tables and indexes requires additional MariaDB privileges, typically CREATE, ALTER, and INDEX.</p>
+    <p data-t>These separate administrator credentials are used only for this migration and are not saved on the device. Existing data is not deleted. Incompatible columns are not rewritten.</p>
+    <label class="field"><span data-t>Migration user</span><input type="text" name="user" maxlength="64" required autocomplete="off"></label>
+    <label class="field"><span data-t>Migration password</span><input type="password" name="password" maxlength="64" required autocomplete="new-password"></label>
+    <div class="actions">
+      <button class="btn btn-primary" type="submit" data-t>Create structure</button>
+      <button class="btn" type="button" data-action="migrate-cancel" data-t>Cancel</button>
+    </div>
+  </form>
+</dialog>

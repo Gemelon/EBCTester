@@ -1,0 +1,19 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<h3 data-t>Tester model</h3>
+<p class="muted" data-t>Select the tester before connecting. Its limits apply to manual control, test plans, and internal resistance settings, even while disconnected.</p>
+<div class="message" data-field="error"></div>
+<div class="field">
+  <select name="model">
+    <option value="" data-t>Select a tester</option>
+    <option value="9" data-t>EBC-A20 (charge 5 A, discharge 20 A)</option>
+    <option value="16" data-t>EBC-A40L (charge/discharge 40 A)</option>
+    <option value="10" data-t>EBC-A50L (charge/discharge 50 A)</option>
+  </select>
+  <small data-t>The model can only be changed when no operation, plan, or recording is active. Changing the model disconnects an idle tester. Existing plans and parameters are not changed; check them against the new limits before starting.</small>
+</div>
+<div class="actions">
+  <button class="btn" type="button" data-action="save-model" data-t>Save tester model</button>
+  <span class="muted" data-field="result"></span>
+</div>

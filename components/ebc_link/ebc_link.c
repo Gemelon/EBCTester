@@ -17,10 +17,15 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "ebc_config.h"
+#include "eng_core.h"
+#include "sdkconfig.h"
 
 #define TESTER_UART UART_NUM_1
 #define DONGLE_UART UART_NUM_2
+
+static ebc_link_uart_t tester_uart = {.tx_gpio = -1, .rx_gpio = -1, .baud = 9600};
+static ebc_link_uart_t dongle_uart = {.tx_gpio = -1, .rx_gpio = -1, .baud = 9600};
+static bool dongle_ready;
 #define STATUS_FRAME_LENGTH 19
 #define COMMAND_FRAME_LENGTH 10
 #define FRAME_START 0xFA
@@ -76,11 +81,11 @@ const char *ebc_link_mode_name(uint8_t mode)
     case 0x02:
         return "C-CV stopped";
     case 0x0A:
-        return "D-CC aktiv";
+        return "D-CC active";
     case 0x0B:
-        return "D-CP aktiv";
+        return "D-CP active";
     case 0x0C:
-        return "C-CV aktiv";
+        return "C-CV active";
     case 0x14:
         return "D-CC completed";
     case 0x15:
@@ -401,9 +406,7 @@ size_t ebc_link_bridge_read(uint32_t since, ebc_bridge_log_entry_t *entries, siz
     memcpy(stats->counters, bridge_counters, sizeof(bridge_counters));
     xSemaphoreGive(bridge_lock);
     stats->now_us = esp_timer_get_time();
-    const ebc_config_t *cfg = ebc_config_get();
-    const int rx_gpio[2] = {cfg != NULL ? cfg->tester.tester_uart.rx_gpio : -1,
-                            cfg != NULL ? cfg->tester.dongle_uart.rx_gpio : -1};
+    const int rx_gpio[2] = {tester_uart.rx_gpio, dongle_ready ? dongle_uart.rx_gpio : -1};
     for (int i = 0; i < 2; ++i) {
         stats->rx_level[i] = rx_gpio[i] >= 0 ? (int8_t)gpio_get_level((gpio_num_t)rx_gpio[i]) : -1;
     }
@@ -492,7 +495,9 @@ static void link_task(void *arg)
             handle_frame(frame, now);
         }
 
-        uart_flush_input(DONGLE_UART);
+        if (dongle_ready) {
+            uart_flush_input(DONGLE_UART);
+        }
 
         bool lost = false;
         bool try_connect = false;
@@ -570,15 +575,24 @@ static esp_err_t configure_uart(uart_port_t port, int tx, int rx, int baud, Queu
     return ESP_OK;
 }
 
-esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
+esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge, const ebc_link_uart_t *tester,
+                        const ebc_link_uart_t *dongle)
 {
-    const ebc_config_t *cfg = ebc_config_get();
-    if (cfg == NULL || !ebc_config_is_active()) {
-        ESP_LOGW(TAG, "UART initialization refused: device configuration is inactive");
-        return ESP_ERR_INVALID_STATE;
-    }
     if (lock != NULL || bridge_active) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (tester == NULL || tester->tx_gpio < 0 || tester->rx_gpio < 0) {
+        ESP_LOGE(TAG, "Tester UART pins are not set");
+        return ESP_ERR_INVALID_ARG;
+    }
+    const bool with_dongle = dongle != NULL && dongle->tx_gpio >= 0 && dongle->rx_gpio >= 0;
+    if (bridge && !with_dongle) {
+        ESP_LOGE(TAG, "The dongle bridge needs the dongle UART pins");
+        return ESP_ERR_INVALID_ARG;
+    }
+    tester_uart = *tester;
+    if (with_dongle) {
+        dongle_uart = *dongle;
     }
     if (link_listener != NULL) {
         listener = *link_listener;
@@ -590,13 +604,12 @@ esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
             return ESP_ERR_NO_MEM;
         }
     }
-    esp_err_t err = configure_uart(TESTER_UART, cfg->tester.tester_uart.tx_gpio,
-                                   cfg->tester.tester_uart.rx_gpio, cfg->tester.tester_uart.baud,
+    esp_err_t err = configure_uart(TESTER_UART, tester_uart.tx_gpio, tester_uart.rx_gpio, tester_uart.baud,
                                    bridge ? &bridge_queues[EBC_BRIDGE_TESTER_TO_DONGLE] : NULL);
-    if (err == ESP_OK) {
-        err = configure_uart(DONGLE_UART, cfg->tester.dongle_uart.tx_gpio, cfg->tester.dongle_uart.rx_gpio,
-                             cfg->tester.dongle_uart.baud,
+    if (err == ESP_OK && with_dongle) {
+        err = configure_uart(DONGLE_UART, dongle_uart.tx_gpio, dongle_uart.rx_gpio, dongle_uart.baud,
                              bridge ? &bridge_queues[EBC_BRIDGE_DONGLE_TO_TESTER] : NULL);
+        dongle_ready = err == ESP_OK;
     }
     if (err != ESP_OK) {
         return err;
@@ -604,7 +617,7 @@ esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
     if (bridge) {
         /* No protocol task, command mutex or shutdown command in passthrough mode. */
         bridge_active = true;
-        if (xTaskCreate(bridge_task, "ebc_bridge", 4096, NULL, 6, NULL) != pdPASS) {
+        if (eng_task_create(bridge_task, "ebc_bridge", 4096, NULL, 6, NULL) != pdPASS) {
             bridge_active = false;
             return ESP_ERR_NO_MEM;
         }
@@ -619,7 +632,7 @@ esp_err_t ebc_link_init(const ebc_link_listener_t *link_listener, bool bridge)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Cannot register shutdown handler: %s", esp_err_to_name(err));
     }
-    if (xTaskCreate(link_task, "ebc_link", 8192, NULL, 6, NULL) != pdPASS) {
+    if (eng_task_create(link_task, "ebc_link", 8192, NULL, 6, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

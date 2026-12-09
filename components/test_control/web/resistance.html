@@ -1,0 +1,67 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<div class="ebct-head">
+  <div>
+    <h1 data-t>Internal resistance / load-pulse test</h1>
+    <p data-t>DC resistance from four-wire measurement using measured load current. Temperature: not recorded.</p>
+  </div>
+  <span class="badge" data-field="state" data-t>Ready</span>
+</div>
+<div class="ebct-alert" data-field="message" hidden></div>
+<div class="ebct-alert warning" data-t>Set parameters appropriate for the battery and EBC limits. Automatic preparation fully charges the battery and then removes the calculated capacity. Target SOC is an estimate based on the entered usable capacity, not a SOC measurement. UART protection does not replace an independent battery protection circuit.</div>
+<div class="ebct-cols">
+  <form class="card" data-form="config" autocomplete="off" novalidate>
+    <h2 data-t>Measurement parameters</h2>
+    <label class="field"><span data-t>Preparation</span>
+      <select name="method">
+        <option value="prepared" data-t>State of charge already prepared</option>
+        <option value="automatic" data-t>Automatic preparation and measurement</option>
+      </select></label>
+    <div data-field="groups"></div>
+    <label class="switch"><input type="checkbox" name="confirm">
+      <span data-t>Charging parameters and current/voltage/power limits checked for this battery.</span></label>
+    <p></p>
+    <div class="ebct-actions">
+      <button class="btn btn-primary" type="submit" data-action="start" disabled data-t>Start measurement</button>
+      <button class="btn" type="button" data-action="save" data-t>Save parameters</button>
+      <button class="btn btn-danger" type="button" data-action="abort" disabled data-t>Abort / stop</button>
+    </div>
+    <p class="ebct-hint" data-field="start-hint" hidden></p>
+  </form>
+  <div class="view">
+    <div class="card">
+      <h2 data-t>Sequence</h2>
+      <dl class="facts">
+        <dt data-t>Battery</dt><dd data-field="battery">–</dd>
+        <dt data-t>Phase</dt><dd data-field="phase">–</dd>
+        <dt data-t>Phase duration</dt><dd data-field="elapsed">–</dd>
+        <dt data-t>Removed / target</dt><dd data-field="ah">–</dd>
+        <dt>U&#8321; / I&#8321;</dt><dd data-field="baseline">–</dd>
+        <dt data-t>Live U / I</dt><dd data-field="live">–</dd>
+        <dt data-t>Onset sampling gap</dt><dd data-field="onset">–</dd>
+        <dt data-t>Message</dt><dd data-field="detail">–</dd>
+        <dt data-t>Test run</dt><dd data-field="run">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2 data-t>Results</h2>
+      <div class="ebct-table-wrap">
+        <table class="ebct-table">
+          <thead><tr><th data-t>Requested / actual (s)</th><th>U&#8322; (V)</th><th>I&#8322; (A)</th><th>R (m&Omega;)</th><th data-t>Measurement time</th></tr></thead>
+          <tbody data-field="results"></tbody>
+        </table>
+      </div>
+      <p></p>
+      <p class="muted" data-t>R = (U₁ − U₂) / I₂. Raw values without 20-frame averaging. Time zero: start command after the last idle frame. Actual load onset is between that frame and the first loaded frame. UART sampling rate and resolution particularly limit the 1-second result. Late or implausible results are not reported as resistance.</p>
+    </div>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head">
+    <h2 data-t>Measurements saved on SD</h2>
+    <button class="btn btn-small" type="button" data-action="history" data-t>Refresh</button>
+  </div>
+  <p data-t>The last 20 measurements. Raw curves are available as test runs on the Dashboard. Results and UTC timestamps are stored in structured form and transferred with the MariaDB backup.</p>
+  <div data-field="history"></div>
+</div>
