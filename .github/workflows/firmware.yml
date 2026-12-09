@@ -8,6 +8,9 @@
 # Every push and pull request builds the firmware. A push to main whose
 # PROJECT_VER has no GitHub release yet creates release v<version> and
 # publishes the same firmware to the update server (release channel).
+#
+# EBCTester addition: the job publish-webflasher puts the complete
+# installation of that release on GitHub Pages (web flasher, webflasher/).
 
 name: Firmware
 
@@ -31,6 +34,9 @@ jobs:
     container: espressif/idf:v6.0.1
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      released: ${{ steps.release.outputs.publish }}
     steps:
       - name: Check out repository and submodules
         uses: actions/checkout@v7
@@ -38,7 +44,10 @@ jobs:
           submodules: recursive
 
       - name: Build
+        id: build
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config --global --add safe.directory '*'
@@ -52,11 +61,39 @@ jobs:
             echo "::error::PROJECT_VER '$version' is not MAJOR.MINOR.PATCH"
             exit 1
           fi
-          mkdir -p dist
+          mkdir -p dist previous
+          # Update file of the latest release: publish_firmware.cmake stops when
+          # the partition table or bootloader settings changed without a new
+          # update generation (ENG_OTA_GENERATION). Nothing before the first release.
+          python - "$project" <<'PY'
+          import json, os, sys, urllib.request
+          name = sys.argv[1] + ".json"
+          api = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/releases/latest"
+          headers = {"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"}
+          try:
+              with urllib.request.urlopen(urllib.request.Request(api, headers=headers), timeout=30) as r:
+                  release = json.load(r)
+          except Exception as error:
+              print(f"No previous release ({error}); generation check skipped.")
+              sys.exit(0)
+          asset = next((a for a in release.get("assets", []) if a["name"] == name), None)
+          if asset is None:
+              print(f"{release.get('tag_name')} has no {name}; generation check skipped.")
+              sys.exit(0)
+          headers["Accept"] = "application/octet-stream"
+          with urllib.request.urlopen(urllib.request.Request(asset["url"], headers=headers), timeout=30) as r:
+              open(os.path.join("previous", name), "wb").write(r.read())
+          print(f"Generation check against {name} of {release.get('tag_name')}")
+          PY
+          previous=()
+          if [[ -f "previous/${project}.json" ]]; then
+            previous=("-DPREVIOUS_MANIFEST=$GITHUB_WORKSPACE/previous/${project}.json")
+          fi
           idf.py merge-bin -o "$GITHUB_WORKSPACE/dist/${project}-${version}-full-install.bin"
-          cmake -DBUILD_DIR=build -DDESTINATION_DIR=dist -P external/esp32-engine/tools/publish_firmware.cmake
+          cmake -DBUILD_DIR=build -DDESTINATION_DIR=dist "${previous[@]}" -P external/esp32-engine/tools/publish_firmware.cmake
           echo "PROJECT=$project" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           ls -l dist
 
       - name: Keep build files
@@ -126,3 +163,92 @@ jobs:
           chmod 600 "$HOME/.ssh/ota_deploy_key" "$HOME/.ssh/known_hosts"
           export OTA_SFTP_KEY="$HOME/.ssh/ota_deploy_key"
           cmake -DBUILD_DIR=build -DCHANNEL=release -P external/esp32-engine/tools/publish_firmware.cmake
+
+  publish-webflasher:
+    name: Publish web flasher (GitHub Pages)
+    if: needs.firmware.outputs.released == 'true' && github.ref == 'refs/heads/main'
+    needs: firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Check out web flasher page
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: webflasher
+
+      - name: Assemble web flasher site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.firmware.outputs.version }}
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/site"
+          mkdir -p "$site"
+          cp webflasher/index.html "$site/"
+          gh release download "v${VERSION}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "EBCTester-${VERSION}-full-install.bin" \
+            --dir "$RUNNER_TEMP"
+          # Split the complete installation into its parts, so the NVS area
+          # (settings) is only erased when "Erase device" is ticked. The merged
+          # image would overwrite it with 0xFF.
+          python3 - "$RUNNER_TEMP/EBCTester-${VERSION}-full-install.bin" "$site" "$VERSION" <<'PY'
+          import json, struct, sys
+          image, site, version = sys.argv[1], sys.argv[2], sys.argv[3]
+          data = open(image, "rb").read()
+          TABLE = 0x8000
+          entries = {}
+          for pos in range(TABLE, TABLE + 0xC00, 32):
+              magic, ptype, subtype, offset, size = struct.unpack_from("<HBBII", data, pos)
+              if magic != 0x50AA:
+                  break
+              entries[(ptype, subtype)] = (offset, size)
+          otadata = entries.get((1, 0x00))  # data, ota
+          app = entries.get((0, 0x10))      # app, ota_0
+          if otadata is None or app is None:
+              sys.exit("Partition table without otadata or ota_0")
+          parts = [
+              ("bootloader.bin", 0x0, data[0x0:TABLE].rstrip(b"\xff")),
+              ("partition-table.bin", TABLE, data[TABLE:TABLE + 0xC00]),
+              ("ota_data_initial.bin", otadata[0], data[otadata[0]:otadata[0] + otadata[1]]),
+              ("firmware.bin", app[0], data[app[0]:]),
+          ]
+          for name, offset, content in parts:
+              if not content:
+                  sys.exit(f"{name} is empty")
+              open(f"{site}/{name}", "wb").write(content)
+              print(f"{name}: 0x{offset:x}, {len(content)} bytes")
+          manifest = {
+              "name": "EBCTester V3",
+              "version": version,
+              "new_install_prompt_erase": True,
+              "builds": [{
+                  "chipFamily": "ESP32-S3",
+                  "parts": [{"path": name, "offset": offset} for name, offset, _ in parts],
+              }],
+          }
+          json.dump(manifest, open(f"{site}/manifest.json", "w"), indent=2)
+          PY
+          python3 -m json.tool "$site/manifest.json"
+          echo "site=$site" >> "$GITHUB_ENV"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ env.site }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -8,6 +8,13 @@ cmake_minimum_required(VERSION 3.22)
 
 set(PROJECT_VER "3.0.4")
 
+# Update generation (ESP32 Engine, eng_ota README "Update generations"):
+# raise it when a version changes the partition table or the bootloader.
+# Devices then only show that version, with a link to the web flasher for a
+# complete installation over USB, instead of installing it by update.
+set(ENG_OTA_GENERATION 1)
+set(ENG_OTA_INSTALL_URL "https://gemelon.github.io/EBCTester/")
+
 # Which ESP32 Engine is built (see README, "Building"):
 #   1. -DENG_DIR=<path> on the command line,
 #   2. the environment variable ESP32_ENGINE_DIR: a local engine working copy,
