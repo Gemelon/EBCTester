@@ -4,7 +4,9 @@
  * Project module "ebct": connects application modules with engine modules
  * that do not know each other.
  *
- * - Firmware updates are refused while a test runs (eng_ota guard).
+ * - Firmware updates are refused while a test runs or the SD database is
+ *   checked (eng_ota guard); the database check is refused while a test,
+ *   a recording or an update runs (battery_database check guard).
  * - Stored measurements are published to Home Assistant (mqtt module).
  * - LED function "Tester" (Settings -> Status LED, LED 2 by default): tester
  *   state; every valid frame flashes it briefly.
@@ -13,6 +15,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "battery_database.h"
 #include "ebc_link.h"
 #include "eng_core.h"
 #include "eng_ota.h"
@@ -39,9 +42,25 @@ static uint32_t last_pixels;
 
 static const char *update_guard(void)
 {
+    if (battery_database_check_running()) {
+        return ENG_TEXT("The SD database is being checked. Update after the check has finished.");
+    }
     return test_control_configuration_busy()
                ? ENG_TEXT("A test or recording is running. Update after it has finished.")
                : NULL;
+}
+
+static const char *database_check_guard(void)
+{
+    if (test_control_configuration_busy()) {
+        return ENG_TEXT("A test or recording is running. Check the database after it has finished.");
+    }
+    eng_ota_status_t ota;
+    eng_ota_get_status(&ota);
+    if (ota.phase == ENG_OTA_DOWNLOADING || ota.phase == ENG_OTA_RECEIVING || ota.phase == ENG_OTA_RESTARTING) {
+        return ENG_TEXT("A firmware update is running.");
+    }
+    return NULL;
 }
 
 static void publish_sample(float voltage_v, float current_a, float capacity_ah)
@@ -114,6 +133,7 @@ static esp_err_t ebct_start(void)
 {
     /* Both functions only store a pointer; they work whatever the module order. */
     eng_ota_set_guard(update_guard);
+    battery_database_set_check_guard(database_check_guard);
     test_control_set_persisted_sample_callback(publish_sample);
     {
         const esp_timer_create_args_t args = {.callback = led_tick, .name = "ebct_led"};

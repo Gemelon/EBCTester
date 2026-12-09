@@ -98,5 +98,6 @@
   "Wi-Fi not connected": "Kein WLAN verbunden",
   "{p0} (no Wi-Fi)": "{p0} (kein WLAN)",
   "{p0} (SD database not ready)": "{p0} (SD-Datenbank nicht bereit)",
-  "{p0} test runs, {p1} measurements": "{p0} Testläufe, {p1} Messwerte"
+  "{p0} test runs, {p1} measurements": "{p0} Testläufe, {p1} Messwerte",
+  "Paused while the SD database is being checked.": "Pausiert, während die SD-Datenbank geprüft wird."
 }

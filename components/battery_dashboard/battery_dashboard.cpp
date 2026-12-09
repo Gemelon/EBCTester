@@ -13,6 +13,7 @@
 
 #include "battery_database.h"
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "eng_core.h"
@@ -35,7 +36,10 @@ constexpr size_t RUN_ID_MAX = 64;
 constexpr int DEFAULT_POINTS = 1500;
 constexpr int MIN_POINTS = 200;
 constexpr int MAX_POINTS = 6000;
-constexpr size_t STREAM_BUFFER_SIZE = 2048;
+constexpr size_t STREAM_BUFFER_INITIAL = 16 * 1024;
+/* 6000 points plus segment boundaries need well below this. */
+constexpr size_t STREAM_BUFFER_LIMIT = 1024 * 1024;
+constexpr size_t APPEND_RESERVE = 160;
 constexpr int MAX_LISTED_RUNS = 300;
 
 void common_headers(httpd_req_t *req)
@@ -266,37 +270,61 @@ esp_err_t run_operation(sqlite3 *database, void *context)
     return sqlite_to_esp(database, result, "Run details");
 }
 
+/* The measurement series is collected in RAM (PSRAM when available) while the
+ * SD lock is held and sent only after the lock was released. A slow or
+ * stalled browser connection then cannot block the SD card for other tasks
+ * (recording, file manager). */
 struct StreamContext {
-    httpd_req_t *req;
     const char *run_id;
     int max_points;
     char *buffer;
     size_t used;
-    bool started;
-    esp_err_t send_error;
+    size_t capacity;
+    bool overflow;
 };
 
-bool flush(StreamContext &stream)
+bool reserve(StreamContext &stream, size_t extra)
 {
-    if (stream.used > 0 && stream.send_error == ESP_OK) {
-        stream.send_error = httpd_resp_send_chunk(stream.req, stream.buffer, stream.used);
+    if (stream.capacity - stream.used >= extra) {
+        return true;
     }
-    stream.used = 0;
-    return stream.send_error == ESP_OK;
+    size_t capacity = stream.capacity ? stream.capacity * 2 : STREAM_BUFFER_INITIAL;
+    while (capacity - stream.used < extra) {
+        capacity *= 2;
+    }
+    if (capacity > STREAM_BUFFER_LIMIT) {
+        capacity = STREAM_BUFFER_LIMIT;
+        if (capacity - stream.used < extra) {
+            stream.overflow = true;
+            return false;
+        }
+    }
+    char *grown = static_cast<char *>(
+        heap_caps_realloc(stream.buffer, capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (grown == NULL) {
+        grown = static_cast<char *>(realloc(stream.buffer, capacity));
+    }
+    if (grown == NULL) {
+        stream.overflow = true;
+        return false;
+    }
+    stream.buffer = grown;
+    stream.capacity = capacity;
+    return true;
 }
 
 bool append(StreamContext &stream, const char *format, ...)
 {
-    if (STREAM_BUFFER_SIZE - stream.used < 128 && !flush(stream)) {
+    if (stream.overflow || !reserve(stream, APPEND_RESERVE)) {
         return false;
     }
     va_list args;
     va_start(args, format);
-    int written = vsnprintf(stream.buffer + stream.used, STREAM_BUFFER_SIZE - stream.used, format,
+    int written = vsnprintf(stream.buffer + stream.used, stream.capacity - stream.used, format,
                             args);
     va_end(args);
-    if (written < 0 || (size_t)written >= STREAM_BUFFER_SIZE - stream.used) {
-        stream.send_error = ESP_ERR_INVALID_SIZE;
+    if (written < 0 || (size_t)written >= stream.capacity - stream.used) {
+        stream.overflow = true;
         return false;
     }
     stream.used += (size_t)written;
@@ -366,9 +394,6 @@ esp_err_t measurement_operation(sqlite3 *database, void *context)
     sqlite3_bind_int64(statement, 3, stride);
     sqlite3_bind_int64(statement, 4, last);
 
-    common_headers(stream.req);
-    httpd_resp_set_type(stream.req, "application/json");
-    stream.started = true;
     bool ok = append(stream, "{\"total\":%" PRId64 ",\"stride\":%" PRId64 ",\"points\":[",
                      (int64_t)total, (int64_t)stride);
     bool first_row = true;
@@ -391,12 +416,13 @@ esp_err_t measurement_operation(sqlite3 *database, void *context)
         ok = false;
     }
     if (ok) {
-        ok = append(stream, "]}") && flush(stream);
+        ok = append(stream, "]}");
     }
-    if (ok) {
-        stream.send_error = httpd_resp_send_chunk(stream.req, NULL, 0);
+    if (!ok && stream.overflow) {
+        ESP_LOGE(TAG, "Measurement series too large for the buffer");
+        return ESP_ERR_NO_MEM;
     }
-    return ok && stream.send_error == ESP_OK ? ESP_OK : ESP_FAIL;
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t chart_library_handler(httpd_req_t *req)
@@ -456,22 +482,25 @@ esp_err_t measurements_handler(httpd_req_t *req)
                                                : max_points;
     }
     StreamContext stream = {};
-    stream.req = req;
     stream.run_id = run_id;
     stream.max_points = max_points;
-    stream.buffer = static_cast<char *>(malloc(STREAM_BUFFER_SIZE));
-    if (stream.buffer == NULL) {
+    if (!reserve(stream, STREAM_BUFFER_INITIAL)) {
         return send_database_error(req, ESP_ERR_NO_MEM);
     }
+    /* Only the database work runs under the SD lock; sending happens afterwards. */
     esp_err_t err = battery_database_execute(measurement_operation, &stream, DATABASE_TIMEOUT);
-    free(stream.buffer);
-    if (stream.started) {
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Measurement stream for %s aborted", run_id);
-        }
-        return err == ESP_OK ? ESP_OK : ESP_FAIL;
+    if (err != ESP_OK) {
+        free(stream.buffer);
+        return send_database_error(req, err);
     }
-    return err == ESP_OK ? ESP_OK : send_database_error(req, err);
+    common_headers(req);
+    httpd_resp_set_type(req, "application/json");
+    err = httpd_resp_send(req, stream.buffer, stream.used);
+    free(stream.buffer);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Sending measurements for %s failed: %s", run_id, esp_err_to_name(err));
+    }
+    return err;
 }
 
 #define ROUTE(path, fn) {.uri = (path), .method = HTTP_GET, .handler = (fn), .access = ENG_WEB_ACCESS_PROTECTED, .user_ctx = NULL}

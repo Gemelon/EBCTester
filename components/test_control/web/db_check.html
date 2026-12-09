@@ -1,0 +1,25 @@
+<!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
+     SPDX-License-Identifier: Apache-2.0 -->
+<link rel="stylesheet" href="/ui/ebct/ebct.css">
+<p class="muted" data-t>Checks the whole SD card database for damage (SQLite integrity check). On a large database this takes several minutes. Tests, recording, firmware updates, file transfers and MariaDB backups are not possible during the check.</p>
+<dl class="facts ebct-narrow">
+  <dt data-t>Database size</dt><dd data-field="size">–</dd>
+  <dt data-t>Last check</dt><dd data-field="last">–</dd>
+  <dt data-t>Result</dt><dd><span class="badge" data-field="badge">–</span> <span data-field="result"></span></dd>
+</dl>
+<p></p>
+<div class="actions">
+  <button class="btn" type="button" data-action="start" data-t>Check database</button>
+  <span class="muted" data-field="reason"></span>
+</div>
+<dialog data-field="dialog" class="card" style="max-width: 480px; width: 100%;">
+  <h2 data-t>Checking the SD database</h2>
+  <p class="muted" data-field="dialog-hint" data-t>Please wait. Tests, recording, updates, file transfers and MariaDB backups are blocked until the check has finished.</p>
+  <progress data-field="progress" max="100" value="0" style="width: 100%; height: 1.2em;"></progress>
+  <p data-field="progress-text"></p>
+  <p data-field="dialog-result"></p>
+  <div class="actions">
+    <button class="btn" type="button" data-action="cancel" data-t>Cancel check</button>
+    <button class="btn btn-primary" type="button" data-action="close" data-t hidden>Close</button>
+  </div>
+</dialog>

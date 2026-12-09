@@ -499,6 +499,9 @@ void on_tick(void *)
 
 std::string check_manual_allowed()
 {
+    if (battery_database_check_running()) {
+        return "The database is being checked. Please wait until the check has finished.";
+    }
     ebc_link_status_t link;
     ebc_link_get_status(&link);
     if (!link.connected) {
@@ -659,6 +662,9 @@ std::string start_resistance(const resistance_test::Config &config)
     ensure_settings_loaded();
     if (controls_busy() || capturing || test_store::recorder_status().active)
         return "Another operation or recording is still active.";
+    if (battery_database_check_running()) {
+        return "The database is being checked. Please wait until the check has finished.";
+    }
     const std::string error = validate_resistance_for_model(config, current_model_limits());
     if (!error.empty()) {
         return error;
@@ -983,6 +989,9 @@ std::string start_plan()
     ensure_settings_loaded();
     if (plan_status.state == RunState::Running) {
         return "The plan is already running.";
+    }
+    if (battery_database_check_running()) {
+        return "The database is being checked. Please wait until the check has finished.";
     }
     if (plan_status.state == RunState::Interrupted) {
         return "The plan was interrupted. Please reset it first.";

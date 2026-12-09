@@ -52,6 +52,10 @@ extern const unsigned char header_html_start[] asm("_binary_header_html_start");
 extern const unsigned char header_html_end[] asm("_binary_header_html_end");
 extern const unsigned char header_js_start[] asm("_binary_header_js_start");
 extern const unsigned char header_js_end[] asm("_binary_header_js_end");
+extern const unsigned char db_check_html_start[] asm("_binary_db_check_html_start");
+extern const unsigned char db_check_html_end[] asm("_binary_db_check_html_end");
+extern const unsigned char db_check_js_start[] asm("_binary_db_check_js_start");
+extern const unsigned char db_check_js_end[] asm("_binary_db_check_js_end");
 
 namespace test_control {
 namespace {
@@ -815,6 +819,65 @@ esp_err_t resistance_history_handler(httpd_req_t *req)
     return send_json(req, root);
 }
 
+const char *check_state_name(battery_database_check_state_t state)
+{
+    switch (state) {
+    case BATTERY_DB_CHECK_RUNNING: return "running";
+    case BATTERY_DB_CHECK_OK: return "ok";
+    case BATTERY_DB_CHECK_DAMAGED: return "damaged";
+    case BATTERY_DB_CHECK_CANCELLED: return "cancelled";
+    case BATTERY_DB_CHECK_FAILED: return "failed";
+    default: return "none";
+    }
+}
+
+/* GET /api/tester/db-check: state of the integrity check and whether it can start. */
+esp_err_t db_check_status_handler(httpd_req_t *req)
+{
+    battery_database_check_status_t status;
+    battery_database_get_check_status(&status);
+    cJSON *root = cJSON_CreateObject();
+    if (root == nullptr) {
+        return send_text(req, "500 Internal Server Error", "Could not create response.");
+    }
+    cJSON_AddStringToObject(root, "state", check_state_name(status.state));
+    add_number(root, "percent", status.percent);
+    add_number(root, "elapsedS", status.elapsed_s);
+    add_number(root, "problems", status.problems);
+    add_number(root, "finishedAt", status.finished_at);
+    add_number(root, "databaseSize", status.database_size);
+    cJSON_AddStringToObject(root, "message", status.message);
+    const char *blocked = battery_database_check_blocked_reason();
+    cJSON_AddBoolToObject(root, "canStart", blocked == nullptr);
+    cJSON_AddStringToObject(root, "blockedReason", blocked != nullptr ? blocked : "");
+    return send_json(req, root);
+}
+
+/* POST /api/tester/db-check {"action":"start"|"cancel"} */
+esp_err_t db_check_action_handler(httpd_req_t *req)
+{
+    cJSON *root = read_json(req);
+    if (root == nullptr) {
+        return ESP_OK;
+    }
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, "action");
+    const std::string action = cJSON_IsString(item) ? item->valuestring : "";
+    cJSON_Delete(root);
+    if (action == "cancel") {
+        battery_database_check_cancel();
+        return send_text(req, "200 OK", "Cancelling the check ...");
+    }
+    if (action != "start") {
+        return send_text(req, "400 Bad Request", "Unknown action.");
+    }
+    const char *reason = nullptr;
+    const esp_err_t err = battery_database_check_start(&reason);
+    if (err != ESP_OK) {
+        return send_text(req, "409 Conflict", reason != nullptr ? reason : "The check cannot start now.");
+    }
+    return send_text(req, "200 OK", "Database check started.");
+}
+
 #define ROUTE(path, verb, fn) {.uri = (path), .method = (verb), .handler = (fn), .access = ENG_WEB_ACCESS_PROTECTED, .user_ctx = nullptr}
 
 const eng_web_route_t routes[] = {
@@ -833,6 +896,8 @@ const eng_web_route_t routes[] = {
     ROUTE("/api/tester/bridge", HTTP_POST, bridge_handler),
     ROUTE("/api/tester/bridge/log", HTTP_GET, bridge_log_handler),
     ROUTE("/api/tester/bridge/test", HTTP_POST, bridge_test_handler),
+    ROUTE("/api/tester/db-check", HTTP_GET, db_check_status_handler),
+    ROUTE("/api/tester/db-check", HTTP_POST, db_check_action_handler),
 };
 
 #define PAGE(var, page_id, page_title, place, ord, name)                                        \
@@ -853,6 +918,7 @@ PAGE(resistance_page, "resistance", "Internal resistance", ENG_WEB_PLACEMENT_TAB
 PAGE(bridge_page, "bridge", "Bridge log", ENG_WEB_PLACEMENT_TAB, 70, bridge);
 PAGE(tester_page, "tester-settings", "EBC tester", ENG_WEB_PLACEMENT_SETTINGS, 0, tester);
 PAGE(header_page, "tester-header", "Tester", ENG_WEB_PLACEMENT_HEADER, 0, header);
+PAGE(db_check_page, "db-check", "SD database", ENG_WEB_PLACEMENT_SETTINGS, 10, db_check);
 
 esp_err_t tester_web_init()
 {
@@ -860,10 +926,13 @@ esp_err_t tester_web_init()
     tester_page.section = nullptr;
     tester_page.settings_group = "tester";
     header_page.section = nullptr;
+    /* Settings card "SD database": integrity check (own card, also in bridge mode). */
+    db_check_page.section = nullptr;
     esp_err_t err = eng_i18n_add_catalog("de", tester_de_start, static_cast<size_t>(tester_de_end - tester_de_start));
     if (err == ESP_OK) err = eng_web_register_section(&section);
     /* Top bar: logo, tester model, flash of the dot for every valid frame. */
     if (err == ESP_OK) err = eng_web_register_page(&header_page);
+    if (err == ESP_OK) err = eng_web_register_page(&db_check_page);
     for (size_t i = 0; err == ESP_OK && i < ENG_ARRAY_SIZE(routes); ++i) {
         err = eng_web_register_route(&routes[i]);
     }

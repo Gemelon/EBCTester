@@ -3,6 +3,29 @@
 
 # Changelog
 
+## Unreleased
+
+- Dashboard: the measurement series is read into a buffer (PSRAM) under the
+  SD lock and sent to the browser only after the lock was released. A slow
+  or broken browser connection no longer blocks the SD card ("Storage is
+  busy" in the file manager, recording).
+- Database: SQLite progress handler reports progress to the engine lock
+  watchdog (`eng_storage_keepalive()`), so long queries such as the start-up
+  integrity check are not mistaken for a stuck SD card.
+  `SQLITE_OMIT_PROGRESS_CALLBACK` removed from the SQLite build.
+- Database: the full `PRAGMA integrity_check` no longer runs every time the
+  card is mounted. On a large database it held the SD card for minutes after
+  each start ("Storage is busy"). It can be switched on again with
+  `CONFIG_BATTERY_DB_STARTUP_INTEGRITY_CHECK`. The esp-fatfs VFS now reports
+  every read and write (`sqlite_esp_set_io_hook()`), so the lock watchdog sees
+  progress also inside single long SQLite operations.
+- New settings card "SD database" with **Check database**: runs the SQLite
+  integrity check in the background with a modal progress dialog (estimate
+  from the bytes read, remaining time, cancel). It starts only when no test,
+  recording, firmware update, file transfer, format or MariaDB transfer is
+  running; during the check these are refused or paused. The last result is
+  kept across restarts. API: `GET/POST /api/tester/db-check`.
+
 ## [3.0.0] - unreleased
 
 New firmware line built on [ESP32 Engine](https://github.com/Gemelon/ESP32-Engine).

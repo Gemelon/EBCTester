@@ -13,7 +13,7 @@ idf_component_register(
     EMBED_FILES "web/battery.html" "web/battery.js" "web/manual.html" "web/manual.js"
                 "web/auto.html" "web/auto.js" "web/resistance.html" "web/resistance.js"
                 "web/tester.html" "web/tester.js" "web/bridge.html" "web/bridge.js"
-                "web/header.html" "web/header.js"
+                "web/header.html" "web/header.js" "web/db_check.html" "web/db_check.js"
     EMBED_TXTFILES "i18n/tester_de.json"
     WHOLE_ARCHIVE
 )

@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-set(PROJECT_VER "3.0.3")
+set(PROJECT_VER "3.0.4")
 
 # Which ESP32 Engine is built (see README, "Building"):
 #   1. -DENG_DIR=<path> on the command line,

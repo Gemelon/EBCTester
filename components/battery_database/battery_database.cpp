@@ -7,6 +7,8 @@
 #include "eng_storage.h"
 
 #include <atomic>
+#include <mutex>
+#include <string>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -14,11 +16,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
+#include "ebct_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
@@ -38,6 +43,42 @@ static std::atomic<bool> database_ready{false};
 static constexpr size_t MOUNT_POINT_MAX = 32;
 static char mount_point[MOUNT_POINT_MAX];
 static TaskHandle_t worker_task;
+
+/* Tell the storage lock watchdog that SQLite is still working, so only a truly
+ * stuck SD access leads to a restart. report_progress runs every
+ * PROGRESS_STEPS virtual-machine steps (long CPU-bound queries),
+ * report_io before every file read and write in the VFS (also inside single
+ * long opcodes such as PRAGMA integrity_check). */
+static constexpr int PROGRESS_STEPS = 20000;
+
+/* Integrity check state (see battery_database.h). check_mutex guards
+ * check_status, check_guard, active_jobs and check_loaded. */
+static std::mutex check_mutex;
+static battery_database_check_status_t check_status;
+static battery_database_check_guard_t check_guard;
+static int active_jobs;
+static bool check_loaded;
+static std::atomic<bool> check_active{false};
+static std::atomic<bool> check_cancel_requested{false};
+static std::atomic<uint32_t> check_bytes_read{0};
+static TaskHandle_t volatile check_task_handle;
+static int64_t check_started_us;
+
+static void report_io(size_t bytes_read)
+{
+    eng_storage_keepalive(ENG_STORAGE_SD);
+    if (bytes_read != 0 && check_active.load(std::memory_order_relaxed) &&
+        xTaskGetCurrentTaskHandle() == check_task_handle) {
+        check_bytes_read.fetch_add(static_cast<uint32_t>(bytes_read), std::memory_order_relaxed);
+    }
+}
+
+static int report_progress(void *arg)
+{
+    (void)arg;
+    eng_storage_keepalive(ENG_STORAGE_SD);
+    return 0;
+}
 
 static void log_heap_state(const char *stage)
 {
@@ -258,6 +299,7 @@ static esp_err_t initialize_database_locked(void)
     }
 
     ESP_LOGI(TAG, "SQLite database opened");
+    sqlite3_progress_handler(database, PROGRESS_STEPS, report_progress, NULL);
     log_database_file_state(database_path, "open");
     char *error = NULL;
     const char *setup_sql =
@@ -355,7 +397,10 @@ static esp_err_t initialize_database_locked(void)
                      sqlite3_errmsg(database));
         }
     }
+#if CONFIG_BATTERY_DB_STARTUP_INTEGRITY_CHECK
+    /* Reads the whole file under the SD lock: minutes on a large database. */
     if (result == SQLITE_OK) {
+        ESP_LOGI(TAG, "Running integrity check (can take long on a large database)");
         sqlite3_stmt *integrity = NULL;
         result = sqlite3_prepare_v2(database, "PRAGMA integrity_check;", -1,
                                     &integrity, NULL);
@@ -380,6 +425,9 @@ static esp_err_t initialize_database_locked(void)
         }
         sqlite3_finalize(integrity);
     }
+#else
+    ESP_LOGI(TAG, "Startup integrity check disabled (CONFIG_BATTERY_DB_STARTUP_INTEGRITY_CHECK)");
+#endif
 
     if (result != SQLITE_OK) {
         ESP_LOGE(TAG, "Cannot initialize database (SQLite result %d): %s",
@@ -417,6 +465,7 @@ static void database_worker(void *arg)
         vTaskDelete(NULL);
     }
     ESP_LOGI(TAG, "SQLite library initialized");
+    sqlite_esp_set_io_hook(report_io);
 
     /* Opens (or creates) the database whenever a card is mounted: at start
      * and after a card was removed and inserted again. */
@@ -482,6 +531,7 @@ esp_err_t battery_database_execute(battery_database_operation_t operation, void 
     sqlite3 *database = NULL;
     int result = sqlite3_open_v2(database_path, &database, SQLITE_OPEN_READWRITE, "esp-fatfs");
     if (result == SQLITE_OK) {
+        sqlite3_progress_handler(database, PROGRESS_STEPS, report_progress, NULL);
         result = sqlite3_exec(database, "PRAGMA foreign_keys=ON;PRAGMA busy_timeout=5000;",
                               NULL, NULL, NULL);
     }
@@ -524,4 +574,303 @@ esp_err_t battery_database_init(void)
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+/* ---- integrity check ---------------------------------------------------- */
+
+static constexpr char CHECK_STATE_GROUP[] = "database";
+static constexpr char CHECK_STATE_KEY[] = "check";
+static constexpr uint8_t CHECK_STATE_VERSION = 1;
+/* PRAGMA integrity_check(N) stops after N problems. */
+static constexpr int CHECK_MAX_PROBLEMS = 100;
+/* Progress callback interval during the check (SQLite steps); also the cancel latency. */
+static constexpr int CHECK_PROGRESS_STEPS = 1000;
+static constexpr uint32_t CHECK_TASK_STACK = 8192;
+
+/* Result of the last finished check, kept in internal storage (ebct_state). */
+struct StoredCheck {
+    uint8_t version;
+    uint8_t state;
+    uint8_t reserved[2];
+    uint32_t elapsed_s;
+    uint32_t problems;
+    uint32_t database_size;
+    int64_t finished_at;
+    char message[sizeof(battery_database_check_status_t::message)];
+};
+
+struct CheckResult {
+    int sqlite_result;
+    bool ok;
+    uint32_t problems;
+    std::string text;
+};
+
+/* Caller holds check_mutex. */
+static void load_last_check_locked(void)
+{
+    if (check_loaded) {
+        return;
+    }
+    check_loaded = true;
+    StoredCheck stored = {};
+    if (ebct_state_read(CHECK_STATE_GROUP, CHECK_STATE_KEY, &stored, sizeof(stored)) != ESP_OK ||
+        stored.version != CHECK_STATE_VERSION || stored.state == BATTERY_DB_CHECK_RUNNING ||
+        stored.state > BATTERY_DB_CHECK_FAILED) {
+        return;
+    }
+    stored.message[sizeof(stored.message) - 1] = '\0';
+    check_status.state = static_cast<battery_database_check_state_t>(stored.state);
+    check_status.percent = stored.state == BATTERY_DB_CHECK_OK || stored.state == BATTERY_DB_CHECK_DAMAGED ? 100 : 0;
+    check_status.elapsed_s = stored.elapsed_s;
+    check_status.problems = stored.problems;
+    check_status.database_size = stored.database_size;
+    check_status.finished_at = stored.finished_at;
+    strlcpy(check_status.message, stored.message, sizeof(check_status.message));
+}
+
+/* Caller holds check_mutex. */
+static void store_last_check_locked(void)
+{
+    StoredCheck stored = {};
+    stored.version = CHECK_STATE_VERSION;
+    stored.state = static_cast<uint8_t>(check_status.state);
+    stored.elapsed_s = check_status.elapsed_s;
+    stored.problems = check_status.problems;
+    stored.database_size = check_status.database_size;
+    stored.finished_at = check_status.finished_at;
+    strlcpy(stored.message, check_status.message, sizeof(stored.message));
+    const esp_err_t err = ebct_state_write(CHECK_STATE_GROUP, CHECK_STATE_KEY, &stored, sizeof(stored));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Cannot store the check result: %s", esp_err_to_name(err));
+    }
+}
+
+/* Caller holds check_mutex. `probe_sd` briefly takes the SD lock to see
+ * whether a file transfer or a format is running. */
+static const char *blocked_reason_locked(bool probe_sd)
+{
+    if (check_active.load()) {
+        return "A database check is already running.";
+    }
+    if (!database_ready.load()) {
+        return "The database is not ready. Check the SD card.";
+    }
+    if (active_jobs > 0) {
+        return "A MariaDB transfer is running. Try again when it has finished.";
+    }
+    if (check_guard != NULL) {
+        const char *reason = check_guard();
+        if (reason != NULL) {
+            return reason;
+        }
+    }
+    if (probe_sd) {
+        if (eng_storage_acquire(ENG_STORAGE_SD, pdMS_TO_TICKS(300)) != ESP_OK) {
+            return "The SD card is busy (file transfer or formatting). Try again later.";
+        }
+        eng_storage_release(ENG_STORAGE_SD);
+    }
+    return NULL;
+}
+
+static int check_progress(void *arg)
+{
+    (void)arg;
+    eng_storage_keepalive(ENG_STORAGE_SD);
+    return check_cancel_requested.load() ? 1 : 0; /* non-zero interrupts the check */
+}
+
+/* Runs under the SD lock (battery_database_execute). */
+static esp_err_t check_operation(sqlite3 *database, void *context)
+{
+    CheckResult &result = *static_cast<CheckResult *>(context);
+    sqlite3_progress_handler(database, CHECK_PROGRESS_STEPS, check_progress, NULL);
+    char sql[40];
+    snprintf(sql, sizeof(sql), "PRAGMA integrity_check(%d);", CHECK_MAX_PROBLEMS);
+    sqlite3_stmt *statement = NULL;
+    int rc = sqlite3_prepare_v2(database, sql, -1, &statement, NULL);
+    while (rc == SQLITE_OK || rc == SQLITE_ROW) {
+        rc = sqlite3_step(statement);
+        if (rc != SQLITE_ROW) {
+            break;
+        }
+        const char *line = reinterpret_cast<const char *>(sqlite3_column_text(statement, 0));
+        if (line == NULL) {
+            continue;
+        }
+        if (result.problems == 0 && !result.ok && sqlite3_stricmp(line, "ok") == 0) {
+            result.ok = true;
+            continue;
+        }
+        result.ok = false;
+        ++result.problems;
+        ESP_LOGW(TAG, "Integrity check: %s", line);
+        if (result.text.size() < sizeof(battery_database_check_status_t::message) - 1) {
+            if (!result.text.empty()) {
+                result.text += "; ";
+            }
+            result.text += line;
+        }
+    }
+    if (rc != SQLITE_DONE && rc != SQLITE_INTERRUPT) {
+        ESP_LOGE(TAG, "Integrity check stopped (%d): %s", rc, sqlite3_errmsg(database));
+    }
+    sqlite3_finalize(statement);
+    sqlite3_progress_handler(database, 0, NULL, NULL);
+    result.sqlite_result = rc;
+    return ESP_OK;
+}
+
+static void check_task(void *arg)
+{
+    (void)arg;
+    check_task_handle = xTaskGetCurrentTaskHandle();
+    CheckResult result = {SQLITE_OK, false, 0, std::string()};
+    const esp_err_t err = battery_database_execute(check_operation, &result, pdMS_TO_TICKS(5000));
+    {
+        std::lock_guard<std::mutex> lock(check_mutex);
+        battery_database_check_status_t &s = check_status;
+        s.elapsed_s = static_cast<uint32_t>((esp_timer_get_time() - check_started_us) / 1000000);
+        s.problems = result.problems;
+        const char *message = NULL;
+        if (err == ESP_ERR_TIMEOUT) {
+            s.state = BATTERY_DB_CHECK_FAILED;
+            message = "The SD card is busy. Try again later.";
+        } else if (err == ESP_ERR_INVALID_STATE) {
+            s.state = BATTERY_DB_CHECK_FAILED;
+            message = "The database is not ready. Check the SD card.";
+        } else if (err != ESP_OK) {
+            s.state = BATTERY_DB_CHECK_FAILED;
+            message = "The database could not be opened. See the device log.";
+        } else if (result.sqlite_result == SQLITE_INTERRUPT || check_cancel_requested.load()) {
+            s.state = BATTERY_DB_CHECK_CANCELLED;
+            message = "The check was cancelled.";
+        } else if (result.sqlite_result != SQLITE_DONE) {
+            s.state = BATTERY_DB_CHECK_FAILED;
+            message = "The check stopped with an SQLite error. See the device log.";
+        } else if (result.ok && result.problems == 0) {
+            s.state = BATTERY_DB_CHECK_OK;
+            message = "No problems found.";
+        } else {
+            s.state = BATTERY_DB_CHECK_DAMAGED;
+        }
+        if (message != NULL) {
+            strlcpy(s.message, message, sizeof(s.message));
+        } else {
+            strlcpy(s.message, result.text.c_str(), sizeof(s.message));
+        }
+        if (s.state == BATTERY_DB_CHECK_OK || s.state == BATTERY_DB_CHECK_DAMAGED) {
+            s.percent = 100;
+        }
+        const time_t now = time(NULL);
+        s.finished_at = now > 1600000000 ? static_cast<int64_t>(now) : 0;
+        store_last_check_locked();
+        ESP_LOGI(TAG, "Integrity check finished after %" PRIu32 " s: state %d, %" PRIu32 " problems",
+                 s.elapsed_s, static_cast<int>(s.state), s.problems);
+        check_task_handle = NULL;
+        check_active.store(false);
+    }
+    vTaskDelete(NULL);
+}
+
+extern "C" void battery_database_set_check_guard(battery_database_check_guard_t guard)
+{
+    std::lock_guard<std::mutex> lock(check_mutex);
+    check_guard = guard;
+}
+
+extern "C" const char *battery_database_check_blocked_reason(void)
+{
+    std::lock_guard<std::mutex> lock(check_mutex);
+    return blocked_reason_locked(false);
+}
+
+extern "C" esp_err_t battery_database_check_start(const char **reason)
+{
+    std::lock_guard<std::mutex> lock(check_mutex);
+    load_last_check_locked();
+    const char *blocked = blocked_reason_locked(true);
+    if (blocked != NULL) {
+        if (reason != NULL) {
+            *reason = blocked;
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+    char database_path[MOUNT_POINT_MAX + sizeof(DATABASE_FILE_NAME)];
+    snprintf(database_path, sizeof(database_path), "%s%s", mount_point, DATABASE_FILE_NAME);
+    struct stat file_stat = {};
+    const uint32_t size = stat(database_path, &file_stat) == 0 ? static_cast<uint32_t>(file_stat.st_size) : 0;
+
+    check_cancel_requested.store(false);
+    check_bytes_read.store(0);
+    check_active.store(true);
+    check_started_us = esp_timer_get_time();
+    check_status.state = BATTERY_DB_CHECK_RUNNING;
+    check_status.percent = 0;
+    check_status.elapsed_s = 0;
+    check_status.problems = 0;
+    check_status.database_size = size;
+    check_status.message[0] = '\0';
+    TaskHandle_t handle = NULL;
+    if (eng_task_create(check_task, "db_check", CHECK_TASK_STACK, NULL, DATABASE_TASK_PRIORITY, &handle) != pdPASS) {
+        check_active.store(false);
+        check_status.state = BATTERY_DB_CHECK_FAILED;
+        strlcpy(check_status.message, "Not enough memory to start the check.", sizeof(check_status.message));
+        if (reason != NULL) {
+            *reason = "Not enough memory to start the check.";
+        }
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGI(TAG, "Integrity check started (%" PRIu32 " bytes)", size);
+    return ESP_OK;
+}
+
+extern "C" void battery_database_check_cancel(void)
+{
+    if (check_active.load()) {
+        check_cancel_requested.store(true);
+        ESP_LOGI(TAG, "Integrity check: cancel requested");
+    }
+}
+
+extern "C" bool battery_database_check_running(void)
+{
+    return check_active.load();
+}
+
+extern "C" void battery_database_get_check_status(battery_database_check_status_t *status)
+{
+    if (status == NULL) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(check_mutex);
+    load_last_check_locked();
+    *status = check_status;
+    if (check_active.load()) {
+        status->state = BATTERY_DB_CHECK_RUNNING;
+        status->elapsed_s = static_cast<uint32_t>((esp_timer_get_time() - check_started_us) / 1000000);
+        if (status->database_size > 0) {
+            const uint64_t percent = static_cast<uint64_t>(check_bytes_read.load()) * 100u / status->database_size;
+            status->percent = static_cast<uint8_t>(percent > 99 ? 99 : percent);
+        }
+    }
+}
+
+extern "C" bool battery_database_job_begin(void)
+{
+    std::lock_guard<std::mutex> lock(check_mutex);
+    if (check_active.load()) {
+        return false;
+    }
+    ++active_jobs;
+    return true;
+}
+
+extern "C" void battery_database_job_end(void)
+{
+    std::lock_guard<std::mutex> lock(check_mutex);
+    if (active_jobs > 0) {
+        --active_jobs;
+    }
 }

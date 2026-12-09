@@ -902,7 +902,8 @@ bool claim_automatic_sync()
         current_settings.password.empty() || current_status.busy || now < AUTO_START_DELAY_US ||
         current_status.schema_state == SchemaState::NeedsMigration ||
         current_status.schema_state == SchemaState::Incompatible ||
-        current_status.schema_state == SchemaState::Disabled || !battery_database_is_ready()) {
+        current_status.schema_state == SchemaState::Disabled || !battery_database_is_ready() ||
+        battery_database_check_running()) {
         return false;
     }
     if (last_attempt_us != 0 &&
@@ -947,7 +948,16 @@ void worker_task(void *)
         } else if ((commands & COMMAND_TEST) != 0) {
             run_test(settings);
         } else if ((commands & COMMAND_SYNC) != 0) {
+            /* No transfer while the SD database is being checked. */
+            if (!battery_database_job_begin()) {
+                std::lock_guard<std::mutex> lock(state_mutex);
+                current_status.busy = false;
+                current_status.state = State::Idle;
+                current_status.message = "Paused while the SD database is being checked.";
+                continue;
+            }
             run_sync(settings, (commands & COMMAND_FULL_SYNC) != 0);
+            battery_database_job_end();
         }
     }
 }
