@@ -9,8 +9,10 @@
 # PROJECT_VER has no GitHub release yet creates release v<version> and
 # publishes the same firmware to the update server (release channel).
 #
-# EBCTester addition: the job publish-webflasher puts the complete
-# installation of that release on GitHub Pages (web flasher, webflasher/).
+# EBCTester addition: the jobs webflasher and publish-webflasher put the
+# complete installation of that release on GitHub Pages (web flasher,
+# webflasher/). "Run workflow" with "webflasher_only" publishes the web
+# flasher of the latest release again without building.
 
 name: Firmware
 
@@ -19,6 +21,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      webflasher_only:
+        description: "Only publish the web flasher again for the latest release (no build)"
+        type: boolean
+        default: false
 
 concurrency:
   group: firmware-${{ github.ref }}
@@ -30,6 +37,7 @@ permissions:
 jobs:
   firmware:
     name: Build and release
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.webflasher_only) }}
     runs-on: ubuntu-latest
     container: espressif/idf:v6.0.1
     permissions:
@@ -166,21 +174,16 @@ jobs:
           . "$IDF_PATH/export.sh" > /dev/null
           cmake -DBUILD_DIR=build -DCHANNEL=release -P external/esp32-engine/tools/publish_firmware.cmake
 
-  publish-webflasher:
-    name: Publish web flasher (GitHub Pages)
-    if: needs.firmware.outputs.released == 'true' && github.ref == 'refs/heads/main'
+  webflasher:
+    name: Build web flasher site
+    if: >-
+      ${{ always() && github.ref == 'refs/heads/main' &&
+          (needs.firmware.outputs.released == 'true' ||
+           (github.event_name == 'workflow_dispatch' && inputs.webflasher_only)) }}
     needs: firmware
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     steps:
       - name: Check out web flasher page
         uses: actions/checkout@v7
@@ -193,6 +196,11 @@ jobs:
           VERSION: ${{ needs.firmware.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ -z "$VERSION" ]]; then
+            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            VERSION="${tag#v}"
+          fi
+          echo "Web flasher for version $VERSION"
           site="$RUNNER_TEMP/site"
           mkdir -p "$site"
           cp webflasher/index.html "$site/"
@@ -243,14 +251,33 @@ jobs:
           python3 -m json.tool "$site/manifest.json"
           echo "site=$site" >> "$GITHUB_ENV"
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ${{ env.site }}
+          # One name per attempt: a re-run must not find two artifacts.
+          name: github-pages-${{ github.run_attempt }}
+
+  publish-webflasher:
+    name: Publish web flasher (GitHub Pages)
+    if: ${{ always() && needs.webflasher.result == 'success' }}
+    needs: webflasher
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
