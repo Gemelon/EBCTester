@@ -1,8 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
      SPDX-License-Identifier: Apache-2.0 -->
-<only factory>
 <h2 class="chapter">Setting up</h2>
 
+<only factory>
 <h3>Connecting the hardware</h3>
 <figure class="w50">
   <img src="../images/pcb-3d-top.png" alt="EBCTester board">
@@ -15,7 +15,7 @@ holder in the middle. The antenna socket (u.FL) is on the ESP32 module U4 at the
 <ol class="steps">
   <li><b>Antenna.</b> Mount the SMA socket of the antenna cable in the housing, plug its small u.FL plug onto the socket of the ESP32 module and screw on the antenna. Without an antenna Wi-Fi does not work.</li>
   <li><b>Coin cell.</b> Insert a CR2032 cell into BT1 with "+" facing up. It keeps the real-time clock running while the board is unpowered.</li>
-  <li><b>microSD card.</b> Insert a FAT32-formatted card. The card is never formatted automatically; a new, empty database is created on it at first use.</li>
+  <li><b>microSD card.</b> Insert a FAT32-formatted card. The card is never formatted automatically; a new, empty database is created on it at first use. A card from version 2 can be used as it is.</li>
   <li><b>Tester connection.</b> Connect J4 to the tester's serial interface (pin assignment in <a href="#ref:Connectors">Connectors</a>). The board's TX line goes to the tester's RX line and vice versa. With the EBC-A20, J4 can also supply the board from the tester's 19 V adapter.</li>
   <li><b>Power.</b> Power the board either through J4 (19 V) or through USB-C. Both may be connected at the same time.</li>
 </ol>
@@ -24,137 +24,130 @@ holder in the middle. The antenna socket (u.FL) is on the ESP32 module U4 at the
 Check the pinout with a multimeter before connecting. The A40L and A50L are mains-powered and do not supply
 19 V – power the board through USB-C in that case.</div>
 <div class="note"><b>Note</b>Leave solder jumper JP1 in its delivered state (pads 1–2 bridged). It tells the
-firmware that it runs on an original board. Changing it has an effect only after a device reset and turns the
-device into a Maker device that has to be configured by hand.</div>
+firmware that it runs on an original board. Changing it has an effect only after a factory reset and turns the
+device into a maker device whose pins have to be entered by hand.</div>
 </only>
 
 <only maker>
-<h2 class="chapter">Building and first start</h2>
-
 <h3>Hardware requirements</h3>
-<p>The firmware does not depend on a particular board. All pins are configured in the browser after the
-first start. Your hardware must, however, meet the following requirements:</p>
+<p>The firmware does not depend on a particular board. On a maker device all pins are entered in the browser
+after the first start. Your hardware must, however, meet the following requirements:</p>
 <table>
   <thead><tr><th>Item</th><th>Requirement</th></tr></thead>
   <tbody>
-  <tr><td class="k">Microcontroller</td><td>ESP32-S3 with 16 MB flash. Octal PSRAM (N16R8) is optional but recommended. Modules with the "U" suffix need an external 2.4 GHz antenna.</td></tr>
+  <tr><td class="k">Microcontroller</td><td>ESP32-S3 with 16 MB flash and octal PSRAM (N16R8 recommended). Modules with the "U" suffix need an external 2.4 GHz antenna.</td></tr>
   <tr><td class="k">Tester UART</td><td>One TX and one RX pin, connected through a 3.3 V ↔ 5 V level shifter (for example TXS0104E) to the tester's TTL port. TX of the ESP32 goes to RX of the tester and vice versa.</td></tr>
-  <tr><td class="k">Dongle UART</td><td>A second TX/RX pair is required for the optional PC dongle bridge. It can be left unconnected, but the pins must be free.</td></tr>
-  <tr><td class="k">SD card</td><td>4-bit SDMMC (CLK, CMD, D0–D3) or SPI (MISO, MOSI, CS, CLK); 10 kΩ pull-ups to 3.3 V on CMD and D0–D3 (SDMMC) or MISO/MOSI/CS (SPI). Card detect is optional and must be <b>high</b> when a card is inserted.</td></tr>
-  <tr><td class="k">Status LEDs</td><td>Optional WS2812 (GRB) chain of 1–16 LEDs on one output-capable GPIO. The number of LEDs and their functions are set in <span class="ui">Settings → LEDs</span>.</td></tr>
-  <tr><td class="k">Real-time clock</td><td>Optional DS3231 on I²C (SDA, SCL, optionally INT) with pull-ups to 3.3 V and a backup cell. Disabled by default; enabled in Maker Settings.</td></tr>
-  <tr><td class="k">GPIO 47</td><td>Leave it open or tie it to GND. A high level selects FactoryMode (see <a href="#ref:Factory and Maker devices">Factory and Maker devices</a>).</td></tr>
+  <tr><td class="k">Dongle UART</td><td>A second TX/RX pair, needed only for the optional PC dongle bridge. Enter -1 if it is not connected.</td></tr>
+  <tr><td class="k">SD card</td><td>4-bit SDMMC (CLK, CMD, D0–D3), 1-bit SDMMC or SPI (MISO, MOSI, CS, CLK); 10 kΩ pull-ups to 3.3 V on the data and command lines. Card detect is optional; its polarity is selectable.</td></tr>
+  <tr><td class="k">Status LEDs</td><td>Optional WS2812 or SK6812 chain of 1–16 LEDs on one output-capable GPIO, or a single plain LED.</td></tr>
+  <tr><td class="k">Real-time clock</td><td>Optional DS3231 (or PCF8563, selected when the firmware is built) on I²C with pull-ups to 3.3 V and a backup cell.</td></tr>
+  <tr><td class="k">GPIO 47</td><td>Leave it open or tie it to GND. A high level selects the factory mode (see <a href="#ref:Factory and maker devices">Factory and maker devices</a>).</td></tr>
   </tbody>
 </table>
-<p>The following pins cannot be used for the peripherals: GPIO 26–32 (internal flash), GPIO 33–37 (octal
-PSRAM), GPIO 19/20 (native USB), GPIO 43/44 (serial console). Avoid the strapping pins 0, 3, 45 and 46. Details
-are given in <a href="#ref:Pins and wiring rules">Pins and wiring rules</a>. A complete guide to building the
-circuit yourself – on the original PCB or with breakout modules on a perfboard – is given in
-<a href="#ref:Building the hardware">Building the hardware</a>.</p>
-<div class="tip"><b>Tip</b>The original EBCTester board is a complete reference design. Its circuit, bill of
-materials and pin assignment are documented in Part II and can be copied for your own build.</div>
-
-<h3>Installing the firmware</h3>
-<p>Each GitHub release contains a file <code>EBCTester-&lt;version&gt;-full-install.bin</code> with bootloader,
-partition table and application. Flash it once over USB at address <code>0x0</code>, for example with
-Espressif's esptool:</p>
-<pre>esptool.py --chip esp32s3 --port COM5 write_flash 0x0 EBCTester-2.0.0-full-install.bin</pre>
-<p>If the board is not recognised, start it in download mode: hold BOOT, press and release RESET, release BOOT.
-Later updates are installed over Wi-Fi (see <a href="#ref:Updates">Updates</a>). To build the firmware
-yourself, see <a href="#ref:Building from source">Building from source</a>.</p>
-<div class="note"><b>Note</b>Release images contain no pin assignment that you would have to match: on a
-Maker device the hardware configuration is entered in the browser. The values offered at the first start are
-the defaults of the original board.</div>
+<p>The following pins are reserved and rejected on the Hardware page: GPIO 19/20 (native USB), GPIO 26–37
+(flash and octal PSRAM) and GPIO 43/44 (serial console). Avoid the strapping pins 0, 3, 45 and 46. A guide to
+building the circuit yourself is given in <a href="#ref:Building the hardware">Building the hardware</a>.</p>
 </only>
 
+<h3>Installing or upgrading the firmware</h3>
+<p>The easiest way to install EBCTester is the <b>web flasher</b> at <code>https://gemelon.github.io/EBCTester/</code>.
+It needs Chrome or Edge on a desktop computer and a USB data cable (a charge-only cable does not work).</p>
+<ol class="steps">
+  <li>Connect the board to the PC by USB-C.</li>
+  <li>Open the web flasher and click <span class="ui">Connect &amp; install</span>. Select the serial port of the board in the browser dialog.</li>
+  <li>Decide whether to tick <span class="ui">Erase device</span> (see the table below) and confirm. Installation takes one to two minutes; the device restarts afterwards.</li>
+</ol>
+<table>
+  <thead><tr><th>Situation</th><th>Erase device</th><th>Result</th></tr></thead>
+  <tbody>
+  <tr><td class="k">New device</td><td>tick</td><td>Clean installation with the firmware defaults.</td></tr>
+  <tr><td class="k">Device with version 2 (firmware 2.x)</td><td><b>tick</b></td><td>Version 3 uses a new memory layout. All settings of version 2 are erased and must be entered again. The SD card is not changed.</td></tr>
+  <tr><td class="k">Repairing a device with version 3</td><td>leave unticked</td><td>The firmware is written again; Wi-Fi and all other settings are kept.</td></tr>
+  </tbody>
+</table>
+<p>If the port is not listed or flashing does not start, hold <b>BOOT</b> while plugging in the USB cable,
+release it and try again. If the device does not start afterwards, press <b>RESET</b> once.</p>
+<p>Alternatively, download <code>EBCTester-&lt;version&gt;-full-install.bin</code> from the latest GitHub release and write
+it at address <code>0x0</code> with Espressif's esptool. When coming from version 2, erase the flash first:</p>
+<pre>esptool.py --chip esp32s3 --port COM5 erase_flash
+esptool.py --chip esp32s3 --port COM5 write_flash 0x0 EBCTester-&lt;version&gt;-full-install.bin</pre>
+<p>Once version 3 is installed, later versions are installed over Wi-Fi on the <span class="ui">Update</span>
+page (see <a href="#ref:Update">Update</a>).<only maker> To build the firmware yourself, see
+<a href="#ref:Building from source">Building from source</a>.</only></p>
+
 <h3>First start and login</h3>
-<only maker><p>At the first start the firmware samples GPIO 47 and, with the pin low or open, selects
-<b>MakerMode</b> with an <b>inactive</b> configuration. No UART, SD card, LED or other hardware output is
-driven; only the Wi-Fi access point and the web interface run.</p></only>
-<p>On first start the device opens its own Wi-Fi access point. Its name is <code>BatteryTester-XXXXXX</code>,
-where <code>XXXXXX</code> is unique to the device. EBCTester uses two separate passwords:</p>
+<only maker><p>At the first start the firmware samples GPIO 47 and, with the pin low or open, selects the
+<b>maker mode</b> with an <b>inactive</b> hardware configuration. No UART, SD card, LED or clock is used; only the
+Wi-Fi access point and the web interface run.</p></only>
+<p>On first start the device opens its own Wi-Fi access point <code>EBCTester-XXXX</code>, where
+<code>XXXX</code> are the last four characters of the device's MAC address. EBCTester uses two separate passwords:</p>
 <table>
   <thead><tr><th>Password</th><th>Used for</th><th>Initial value</th></tr></thead>
   <tbody>
-  <tr><td class="k">Access-point password</td><td>Connecting to the Wi-Fi network <code>BatteryTester-XXXXXX</code></td>
-      <td>Set when the firmware was built; the standard firmware uses <code>ebctester</code>. If the firmware was built without one, a random password is generated at the first start and shown in the start-up log.<only maker> Can be changed in Maker Settings.</only></td></tr>
-  <tr><td class="k">Login password</td><td>Logging in to the web interface (user <code>admin</code>) and confirming every settings change</td>
-      <td><code>ebctester</code></td></tr>
+  <tr><td class="k">Access-point password</td><td>Connecting to the Wi-Fi network <code>EBCTester-XXXX</code></td>
+      <td><code>ebctester</code>. Can be changed under <span class="ui">Settings → Network</span> (advanced setting).</td></tr>
+  <tr><td class="k">Admin password</td><td>Logging in to the web interface</td>
+      <td><code>ebctester</code>. Changed under <span class="ui">Settings → Web interface</span>.</td></tr>
   </tbody>
 </table>
-<p>To read a generated access-point password, connect the device to a PC by USB-C, open a serial terminal
-(for example the ESP-IDF monitor or PuTTY) and press RESET. The line <code>Generated setup AP password</code>
-shows the password; it stays the same after restarts.</p>
 <ol class="steps">
-  <li>Connect your phone or PC to the Wi-Fi network <code>BatteryTester-XXXXXX</code> using the access-point password.</li>
-  <li>Open <code>http://192.168.4.1</code> in the browser.</li>
-  <li>Log in with user name <code>admin</code> and the login password – on a new device <code>ebctester</code>. The login page labels this field <span class="ui">Admin password</span>.</li>
-  <li>Change the login password right away under <span class="ui">Administration → Settings → Login Settings</span><only maker> or in Maker Settings</only> (see <a href="#ref:Login Settings">Login Settings</a>).</li>
+  <li>Connect your phone or PC to the Wi-Fi network <code>EBCTester-XXXX</code> using the access-point password.</li>
+  <li>Open <code>http://192.168.4.1</code> (or <code>http://EBCTester-XXXX.local</code>) in the browser.</li>
+  <li>Enter the admin password – on a new device <code>ebctester</code> – and click <span class="ui">Log in</span>. There is no user name.</li>
+  <li>Change the admin password right away under <span class="ui">Administration → Settings → Web interface</span> (see <a href="#ref:Settings">Settings</a>).</li>
 </ol>
 <figure class="w50">
   <img src="../images/manual/login.png" alt="Login page">
   <figcaption>Login page</figcaption>
 </figure>
 <div class="caution"><b>Caution</b><code>ebctester</code> is the same on every device and is published in this
-manual. Change it on first use. A device reset (see <a href="#ref:Device reset">Device reset</a>) restores this
-initial password.</div>
-<p>A login is valid for 24 hours or 7 days, depending on the setting. It is not extended by activity and ends
-when the device restarts or you click <span class="ui">Log out</span>. Running tests and recording are not
-affected by logging in or out. The login can also be switched off completely (see
-<a href="#ref:Login Settings">Login Settings</a>).</p>
+manual. Change both passwords on first use. A factory reset restores them.</div>
+<p>A login stays valid for 7 days (adjustable, advanced setting <span class="ui">Stay logged in (hours)</span>). It
+ends when the device restarts, when the admin password is changed or when you click
+<span class="ui">Log out</span>. Running tests and recording are not affected by logging in or out. The login can
+also be switched off completely (<span class="ui">Require login</span>) – then everybody in the network can use
+and configure the device.</p>
 
 <only maker>
-<h3>Configuring and activating the hardware</h3>
-<p>While the configuration is inactive, the web interface shows only three tabs:
-<span class="ui">Maker Settings</span> (opened first), <span class="ui">Settings</span> and
-<span class="ui">Device information</span>, plus <span class="ui">Updates</span> and – if enabled –
-<span class="ui">Debug</span>. The Battery tester section is not available yet.</p>
-<figure>
-  <img src="../images/manual/maker-inactive.png" alt="Maker device with inactive configuration">
-  <figcaption>A new Maker device: only the access point and the web interface are running</figcaption>
-</figure>
+<h3>Entering and activating the hardware</h3>
+<p>While the hardware configuration is inactive, a banner on every page points to
+<span class="ui">Administration → Hardware</span>. The Tester pages are present, but the tester module waits
+for the hardware and does not use its UART yet.</p>
 <ol class="steps">
-  <li>Open <span class="ui">Maker Settings</span> and enter the GPIO numbers of your wiring: tester UART, dongle UART, SD bus and its pins, card detect, the status LED and – if fitted – the DS3231 real-time clock. Use <code>-1</code> for pins that are not connected. All fields are described in <a href="#ref:Maker Settings reference">Maker Settings reference</a>.</li>
-  <li>Set a personal access-point password and web (login) password. Leave the password fields empty to keep the current passwords.</li>
-  <li>Review the network and update options (time server, firmware manifest URL) and the recording settings.</li>
-  <li>Tick <span class="ui">Configuration active (ConfigAktive)</span>.</li>
-  <li>Click <span class="ui">Save and restart</span>, confirm the restart and enter the current login password in the confirmation dialog.</li>
-  <li>The device checks the configuration and restarts. Reconnect to the access point if necessary and log in again. The full interface with the Battery tester section is now available.</li>
+  <li>Open <span class="ui">Administration → Hardware</span>. It lists every hardware setting grouped by function: EBC tester (UART pins and baud rates), Storage (SD bus, clock, card detect, pins), Status LED (type, GPIO), I²C bus and real-time clock.</li>
+  <li>Enter the GPIO numbers of your wiring. Use <code>-1</code> for pins that are not connected.</li>
+  <li>Tick <span class="ui">Configuration active</span> and click <span class="ui">Save and restart</span>.</li>
+  <li>The device checks all pins first: required pins, pins that do not exist on the chip, reserved pins (flash, PSRAM, USB, console) and pins used twice. If a check fails, the values are saved but the configuration stays inactive, and the problems are listed. Otherwise the device restarts with the hardware enabled.</li>
 </ol>
-<p>When the configuration is saved with ConfigAktive ticked, the firmware checks that every required pin is
-a valid, output-capable GPIO, that no pin is used twice and that no reserved pin (flash, PSRAM, USB, console)
-is used. If a check fails, nothing is saved and the message <i>Invalid configuration. Check passwords, GPIO
-assignments, reserved pins and selected SD bus.</i> is shown.</p>
-<div class="tip"><b>Tip</b>You can save the configuration without ticking ConfigAktive. The device then
-restarts and stays inactive – useful to store passwords and Wi-Fi credentials before the wiring is finished.</div>
-<div class="caution"><b>Caution</b>Saving the hardware configuration is blocked while a test, plan or
-recording is running or a firmware update is in progress. Stop the test and wait until the recording has
-finished first.</div>
+<div class="tip"><b>Tip</b>You can save without ticking <span class="ui">Configuration active</span>. The values are
+stored and the device stays inactive – useful while the wiring is not finished.</div>
+<p>All hardware settings are described in <a href="#ref:Hardware page">Hardware page</a>.</p>
 </only>
 
 <h3>Connecting to your home Wi-Fi (optional)</h3>
 <p>EBCTester works completely without home Wi-Fi. Connecting it to your network is still useful: you can reach
-it from every device in the house, the clock is synchronised from the Internet (needed for update checks and to
-set the real-time clock) and optional services such as MariaDB and MQTT become possible.</p>
+it from every device in the house, the clock is synchronised from the Internet, update checks become possible,
+and optional services such as MariaDB and MQTT can be used.</p>
 <ol class="steps">
-  <li>Go to <span class="ui">Administration → Settings → Configure Wi-Fi</span>.</li>
-  <li>Enter the network name (SSID) and password and click <span class="ui">Save</span>. Confirm with the login password when asked.</li>
-  <li>The device connects; its new IP address is shown under <span class="ui">Device information → Wi-Fi IP</span>. Your router also lists it.</li>
+  <li>Go to <span class="ui">Administration → Settings</span>, card <span class="ui">Network</span>.</li>
+  <li>Enter the network name in <span class="ui">Wi-Fi network (SSID)</span> and the <span class="ui">Wi-Fi password</span>, then click <span class="ui">Save</span>. The change takes effect immediately; no restart is needed.</li>
+  <li>The device connects; its IP address is shown on the <span class="ui">Overview</span> page in the Network card. Your router also lists it.</li>
 </ol>
-<p>The protected access point remains active as a fallback, so you can always reach the device at
-<code>http://192.168.4.1</code>, even when the home network is out of range. Changing the Wi-Fi channel may
-briefly interrupt the access-point connection.</p>
-<only maker><div class="note"><b>Note</b>While the configuration is inactive, the device runs the access point
-only. Wi-Fi credentials can already be saved; the device connects to your network after the configuration
-has been activated.</div></only>
+<p>When the home network is not reachable, the access point switches on again after a short time, so you can
+always reach the device at <code>http://192.168.4.1</code>. After the connection to your network is
+established, the access point switches off again unless a client is using it. With the advanced setting
+<span class="ui">Setup access point</span> = <code>always</code> it stays on permanently.</p>
+<p>The address <code>http://EBCTester-XXXX.local</code> works in the home network as well, provided that your
+phone or PC supports mDNS (Windows 10/11, macOS, iOS, most Linux systems; Android only in some browsers).
+Otherwise use the IP address.</p>
 
 <h3>Selecting the tester model</h3>
 <p>Before the first connection you must tell EBCTester which tester you use – there is no default. Go to
-<span class="ui">Administration → Settings → EBC tester</span>, select the model and click
-<span class="ui">Save tester model</span>.</p>
-<figure class="w80">
-  <img src="../images/manual/settings-tester.png" alt="Selecting the tester model">
-  <figcaption>Selecting the tester model</figcaption>
+<span class="ui">Administration → Settings</span>, card <span class="ui">EBC tester</span>, select the model under
+<span class="ui">Tester model</span> and click <span class="ui">Save tester model</span>.</p>
+<figure class="w50">
+  <img src="../images/manual/settings-tester.png" alt="EBC tester settings card">
+  <figcaption>Settings card EBC tester with the model selection</figcaption>
 </figure>
 <p>The selected model and its limits apply immediately, even without a connected tester, so you can prepare
 plans and parameters in advance. The model can only be changed while no operation, plan or recording is
@@ -162,75 +155,53 @@ active. If the connected tester reports a different supported model, EBCTester s
 does not reconnect automatically until you correct the selection or click <span class="ui">Connect</span> again.</p>
 
 <h3>Date and time</h3>
-<p>Measurements are stored with UTC time stamps. EBCTester takes the time from two sources:</p>
+<p>Measurements are stored with UTC time stamps. EBCTester takes the time from three sources:</p>
 <ul>
-  <li><b>Internet time (NTP)</b> whenever the device is connected to a Wi-Fi network with Internet access. NTP has
-  priority and is checked again every six hours.</li>
-  <li><b>Real-time clock (DS3231)</b><only factory> on the board</only>. It is read at every start, so the time is
-  correct immediately – also when the device runs only on its own access point. Every successful NTP
-  synchronisation sets the real-time clock again.</li>
+  <li><b>Internet time (NTP)</b> whenever the device is connected to a Wi-Fi network with Internet access.</li>
+  <li><b>Real-time clock</b><only factory> (DS3231 on the board)</only>. It is read at every start, so the time is
+  correct immediately – also when the device runs only on its own access point. Every NTP synchronisation sets the
+  real-time clock again; without NTP the system clock is corrected from the chip every six hours.</li>
+  <li><b>Your browser:</b> <span class="ui">Administration → System → Set from this computer</span> sets the device
+  time from the PC or phone. This also sets the real-time clock.</li>
 </ul>
-<only factory><p>The real-time clock is always active on the original board. Set it once: connect the device to a
-network with Internet access (see above) for a few minutes. With a CR2032 cell inserted, it then keeps the time
+<only factory><p>Set the clock once – either by connecting the device to a network with Internet access or with
+<span class="ui">Set from this computer</span>. With a CR2032 cell inserted, the real-time clock then keeps the time
 for years, even without power.</p></only>
-<only maker><p>The DS3231 is optional on Maker devices and disabled by default. Enable it in Maker Settings (see
-<a href="#ref:Real-time clock">Real-time clock</a>). Without it, the time is available only while NTP can be
-reached.</p></only>
-<p>The header shows the device time with the date below it, converted to the time zone and summer-time rules
-of your browser. Dashes (<code>--:--:--</code>) mean that the device has no valid time yet. Without a valid time,
-measurements are stored with the device uptime instead of a date.</p>
+<only maker><p>Without a real-time clock, the time is available only while NTP can be reached or after it was set from
+the browser, until the next restart.</p></only>
+<p>The header shows the device time with the date below it, converted to the time zone of your browser.
+<code>--:--</code> means that the device has no valid time yet. Without a valid time, measurements are stored with
+the device uptime instead of a date.</p>
 
-<h3>LEDs</h3>
-<only factory>
-<p>The green LED D6 lights up as soon as the 3.3 V supply is OK. If it stays dark, check the 19 V or USB supply.
-LED1 and LED2 are RGB status LEDs. Their function can be changed in <span class="ui">Settings → LEDs</span> (see
-<a href="#ref:LED settings">LED settings</a>); as delivered they show:</p>
+<h3>Status LEDs</h3>
+<only factory><p>The green LED D6 lights up as soon as the 3.3 V supply is OK. If it stays dark, check the 19 V or USB
+supply. LED1 and LED2 are RGB status LEDs. Each LED of the chain has a <b>role</b> that you choose in the LED list
+under <span class="ui">Settings → Status LED</span> (see <a href="#ref:Settings">Settings</a>). As delivered,
+LED 1 shows <b>System</b> and LED 2 shows <b>Tester</b>.</p></only>
+<only maker><p>If a status LED is configured, each LED of the chain has a <b>role</b> that you choose in the LED list
+under <span class="ui">Settings → Status LED</span>: <b>System</b>, <b>Tester</b> or <b>Off</b>. By default LED 1
+shows System and LED 2 Tester. While the hardware configuration is inactive, all LEDs stay off.</p></only>
 <table>
-  <thead><tr><th>LED</th><th>Display</th><th>Meaning</th></tr></thead>
+  <thead><tr><th>Role</th><th>Display</th><th>Meaning</th></tr></thead>
   <tbody>
-  <tr><td class="k" rowspan="4">LED1 – tester mode</td><td>off</td><td>Tester not connected</td></tr>
-  <tr><td>green</td><td>Tester connected and idle</td></tr>
+  <tr><td class="k" rowspan="9">System</td><td>white, steady</td><td>Device is starting</td></tr>
+  <tr><td>green, dim</td><td>Everything is fine (can be switched off: <span class="ui">Light when everything is fine</span>)</td></tr>
+  <tr><td>blue, blinking</td><td>Only the setup access point is running, no Wi-Fi connection</td></tr>
+  <tr><td>yellow, pulsing</td><td>Connecting to Wi-Fi</td></tr>
+  <tr><td>red, blinking</td><td>A function (module) failed – see the Overview page</td></tr>
+  <tr><td>cyan, fast blinking</td><td>Firmware update running</td></tr>
+  <tr><td>green / white, steady</td><td>Update installed / device restarting</td></tr>
+  <tr><td>red, fast blinking (10 s)</td><td>Firmware update failed</td></tr>
+  <tr><td>white, fast blinking (10 s, all LEDs)</td><td><span class="ui">Identify</span> on the System page</td></tr>
+  <tr><td class="k" rowspan="6">Tester</td><td>off</td><td>Tester not connected</td></tr>
+  <tr><td>green, dim</td><td>Tester connected and idle</td></tr>
   <tr><td>blue</td><td>Manual operation running (charge or discharge)</td></tr>
-  <tr><td>orange</td><td>Automatic test plan running</td></tr>
-  <tr><td class="k" rowspan="4">LED2 – message frames</td><td>off</td><td>No message from the tester for more than 5 seconds</td></tr>
-  <tr><td>dark green</td><td>Messages are being received</td></tr>
-  <tr><td>short bright-green flash</td><td>One flash for every valid message from the tester</td></tr>
-  <tr><td>orange</td><td>Communication error: invalid message, wrong tester model or a model that cannot be controlled</td></tr>
-  </tbody>
-</table>
-</only>
-<only maker>
-<p>If WS2812 status LEDs are configured and enabled, each LED shows one function group. The assignment is made in
-<span class="ui">Settings → LEDs</span> (see <a href="#ref:LED settings">LED settings</a>). By default LED 1
-shows the tester mode and LED 2 the message frames. While the configuration is inactive, all LEDs stay off.</p>
-<table>
-  <thead><tr><th>Function group</th><th>Display</th><th>Meaning</th></tr></thead>
-  <tbody>
-  <tr><td class="k" rowspan="4">Tester mode</td><td>off</td><td>Tester not connected</td></tr>
-  <tr><td>green</td><td>Tester connected and idle</td></tr>
-  <tr><td>blue</td><td>Manual operation running</td></tr>
-  <tr><td>orange</td><td>Automatic test plan running</td></tr>
-  <tr><td class="k" rowspan="4">Message frame status</td><td>off</td><td>No message for more than 5 seconds</td></tr>
-  <tr><td>dark green</td><td>Messages are being received</td></tr>
-  <tr><td>short bright-green flash</td><td>One flash for every valid message</td></tr>
-  <tr><td>orange</td><td>Communication error</td></tr>
+  <tr><td>yellow</td><td>Automatic test plan running</td></tr>
+  <tr><td>short green flash</td><td>One flash for every valid message from the tester</td></tr>
+  <tr><td>yellow, fast blinking (1 s)</td><td>An invalid message was received</td></tr>
   <tr><td class="k">Off</td><td>off</td><td>LED not used</td></tr>
   </tbody>
 </table>
-</only>
-<p>During a firmware update, every LED with the option <span class="ui">OTA override</span> (as delivered: LED 1)
-shows the update state instead of its normal function:</p>
-<table>
-  <thead><tr><th>Display</th><th>Meaning</th></tr></thead>
-  <tbody>
-  <tr><td>blue, pulsing</td><td>Firmware update is being downloaded</td></tr>
-  <tr><td>yellow, pulsing</td><td>Downloaded firmware is being verified</td></tr>
-  <tr><td>green, steady</td><td>Update verified, device is about to restart</td></tr>
-  <tr><td>red, blinking</td><td>Firmware update failed</td></tr>
-  </tbody>
-</table>
-<p>The header of the web interface also shows the communication with the tester (see
-<a href="#ref:The web interface at a glance">The web interface at a glance</a>).</p>
 
 <h3>The web interface at a glance</h3>
 <figure>
@@ -240,24 +211,25 @@ shows the update state instead of its normal function:</p>
 <p>The header bar is always visible. From left to right it contains:</p>
 <table>
   <tbody>
-  <tr><td class="k">Logo</td><td>Returns to the start page.</td></tr>
-  <tr><td class="k">Model</td><td>The selected tester model (for example EBC-A20). It turns into a warning if the connected tester does not match or is unknown.</td></tr>
-  <tr><td class="k">Battery tester / Administration</td><td>Switches between the two sections of the interface. Each section remembers its last open tab.</td></tr>
-  <tr><td class="k">RX indicator</td><td>Green while the tester is connected, with a short flash for every valid message received from the tester. Grey = tester not connected, amber = the browser cannot reach the device.</td></tr>
-  <tr><td class="k">Clock</td><td>Device time and date in the time zone of your browser (see <a href="#ref:Date and time">Date and time</a>). Dashes mean that no valid time is available.</td></tr>
-  <tr><td class="k">Log out</td><td>Ends the browser session. Hidden when browser login is switched off.</td></tr>
-  <tr><td class="k">Language</td><td>English, Deutsch and any languages loaded from the SD card. The choice is stored in the browser; switching reloads the page (unsaved form entries are lost, a running test is not affected).</td></tr>
+  <tr><td class="k">Logo, dot and device name</td><td>The dot is green while the browser reaches the device and flashes briefly for every valid message from the tester. Grey means that the device cannot be reached.</td></tr>
+  <tr><td class="k">Model</td><td>The selected tester model (for example EBC-A20), or the detected one while connected. It is dimmed while no tester is connected.</td></tr>
+  <tr><td class="k">Tester / Administration</td><td>The two sections of the interface. The pages of the selected section are shown as tabs below the header; each section remembers its last open page.</td></tr>
+  <tr><td class="k">Clock</td><td>Device time and date in the time zone of your browser (see <a href="#ref:Date and time">Date and time</a>).</td></tr>
+  <tr><td class="k">Language</td><td>English, Deutsch and any languages loaded from files. The choice is stored in the browser; switching reloads the page (unsaved form entries are lost, a running test is not affected).</td></tr>
+  <tr><td class="k">Log out</td><td>Ends the browser session. Hidden when the login is switched off.</td></tr>
   </tbody>
 </table>
 <table>
-  <thead><tr><th>Section</th><th>Tabs</th></tr></thead>
+  <thead><tr><th>Section</th><th>Pages</th></tr></thead>
   <tbody>
-  <tr><td class="k">Battery tester</td><td>Measurements · Battery · Manual · Automatic · Internal resistance</td></tr>
-  <tr><td class="k">Administration</td><td>Device information · Test run management · SD card · Updates · Settings · Debug (only when enabled)<only maker> · Maker Settings</only></td></tr>
+  <tr><td class="k">Tester</td><td>Dashboard · Battery · Manual · Automatic · Internal resistance · Test runs (with the PC dongle bridge switched on: Bridge log instead of Battery, Manual, Automatic and Internal resistance)</td></tr>
+  <tr><td class="k">Administration</td><td>Overview · Settings<only maker> · Hardware</only> · Files · Update · System · Debug (only when the debug log is switched on)</td></tr>
   </tbody>
 </table>
-<p>Numeric input fields are checked as soon as you leave them. A red message below the field explains the
-allowed range; start and save buttons stay disabled until all fields are valid. When a start button is
-disabled for another reason (for example tester not connected), a yellow note below it tells you why.</p>
-<div class="note"><b>Note</b>The screenshots in this manual were created with simulated example data: an
-EBC-A20 testing a 50 Ah LiFePO4 cell. They show example settings, not recommendations for your battery.</div>
+<p>The footer shows the copyright, the installed firmware version and the connection state. Every page has its
+own address (for example <code>http://192.168.4.1/#dashboard</code>), so you can bookmark it. Numeric input fields
+are checked as soon as you leave them; start and save buttons stay disabled until all fields are valid. When a
+start button is disabled for another reason (for example tester not connected), a note below it tells you why.</p>
+<div class="note"><b>Note</b>The screenshots in this manual were made with the real web interface and simulated
+device data. The batteries, plans and test runs shown come from a real database recorded with an EBC-A20 and
+280 Ah LiFePO4 cells. They are examples, not recommendations for your battery. Serial numbers are shortened.</div>

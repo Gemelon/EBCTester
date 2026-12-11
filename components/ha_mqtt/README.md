@@ -3,15 +3,14 @@
 
 # Optional Home Assistant MQTT component
 
-This ESP-IDF component is disabled by default. Enable **EBCTester → Home
-Assistant MQTT → Enable MQTT component** in `menuconfig` to include the
-optional feature in the firmware. The end user enters the broker host, port,
-username, password, topic prefix and measurement interval in the device web
-interface's **Settings → Home Assistant MQTT** page. These user-specific
-values are stored in device NVS, not in source control or `sdkconfig`.
-Saving applies the settings immediately. The page shows connection state and
-the latest connection message, and its **Test connection** button retries
-using the saved configuration.
+This component is the engine module `mqtt`. It is always built but off by
+default; switch it on in **Administration → Settings → Home Assistant MQTT**
+(takes effect after a restart). The user enters broker host, port, user
+name, password, topic prefix and "Allow remote start" in the same settings
+card. The values are stored by the engine settings service, not in source
+control or `sdkconfig`. The card shows the connection state and the latest
+connection message, and its **Test connection** button retries using the
+saved configuration.
 
 Call `ha_mqtt_settings_defaults()` and provide the broker `host`, `port`,
 optional `username` and `password`, and `topic_prefix` before calling

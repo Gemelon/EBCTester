@@ -1,50 +1,49 @@
 <!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
      SPDX-License-Identifier: Apache-2.0 -->
-<h2 class="chapter appendix">Appendix A – Language files</h2>
-<p>Additional user-interface languages are loaded from the folder <code>/languages</code> on the SD card. A complete
-template is <code>sd_card/languages/en-custom.json</code> in the repository; a partial Filipino (Tagalog) example is
-<code>fil.json</code>.</p>
-<ol class="steps">
-  <li>Copy the template, for example as <code>fr.json</code>.</li>
-  <li>Set <code>"code": "fr"</code> and <code>"name": "Français"</code>.</li>
-  <li>Translate only the values in <code>"strings"</code>; keep all keys unchanged.</li>
-  <li>Keep placeholders such as <code>{p0}</code>, <code>%u</code>, <code>%s</code> (printf placeholders in the same order).</li>
-  <li>Save as UTF-8 without BOM, upload to <code>/languages/fr.json</code> (for example in the SD card tab), click <span class="ui">Reload languages</span> and select the language in the header.</li>
-</ol>
+<h2 class="chapter appendix">Appendix A – Language files and skins</h2>
+<h3 class="nonum">Language files</h3>
+<p>English is the base language; German is built in. Further languages are JSON files that map the English text
+to the translation:</p>
 <pre>{
-  "version": 1,
-  "code": "fr",
-  "name": "Français",
-  "strings": {
-    "language.title": "Langue",
-    "...": "..."
-  }
+  "_language": "Français",
+  "Save": "Enregistrer",
+  "{used} of {total} used": "{used} sur {total} utilisés"
 }</pre>
-<p>Missing keys fall back to English. Files named <code>en.json</code> or <code>de.json</code> replace the built-in texts
-while present. Limits: max. 16 files, 128 KB per file, 1024 entries, 4096 bytes per value, 80 bytes for the name.
-Language codes use lower-case letters, digits and hyphens (max. 24 characters), for example <code>fr</code>,
-<code>en-gb</code>.<only maker> Loading languages from SD requires the option <span class="ui">Load additional
-languages from SD</span> in Maker Settings and an active configuration.</only></p>
+<ul>
+  <li>The file name is the language code, for example <code>fr.json</code>. Upload it with <span class="ui">Administration → Files</span> into the folder <code>languages</code> on the SD card (or in the internal memory), then reload the page. The new language appears in the header and in <span class="ui">Settings → Language</span>.</li>
+  <li>Missing entries stay English. Placeholders such as <code>{used}</code> must be kept.</li>
+  <li>A file named like a built-in language (for example <code>de.json</code> with only a few entries) changes single texts of that language.</li>
+  <li>Save the file as UTF-8. Invalid JSON is ignored.</li>
+</ul>
+<p>Language files of version 2 have a different format and cannot be used. The English texts to translate are
+listed in the German catalogs of the firmware source (<code>*_de.json</code> files in the EBCTester and ESP32 Engine
+repositories).</p>
+<h3 class="nonum">Skins</h3>
+<p>A skin changes the colours of the web interface. It is a folder <code>skins/&lt;name&gt;/</code> on the SD card or in
+the internal memory with a file <code>theme.css</code> that sets CSS variables such as <code>--primary</code>,
+<code>--topbar</code> and <code>--bg</code>. It appears in <span class="ui">Settings → Design</span>, where it can be
+previewed and activated. The built-in skins are EBCTester, Default and Dark; <code>http://&lt;device&gt;/?skin=default</code>
+always shows the built-in look. Details are given in the <i>ESP32 Engine Programming Manual</i>, chapter "Skins".</p>
 
 <h2 class="chapter appendix">Appendix B – Glossary</h2>
 <dl class="glossary">
   <dt>AP</dt><dd>Access point – the device's own Wi-Fi network for setup and fallback access.</dd>
   <dt>C-CV</dt><dd>Charging with constant current, then constant voltage (CC/CV).</dd>
-  <dt>ConfigAktive</dt><dd>Stored switch that enables the hardware configuration. When off, only the access point and the web interface run.</dd>
-  <dt>CSRF</dt><dd>Cross-site request forgery; the token protects against requests from foreign web pages.</dd>
   <dt>D-CC / D-CP</dt><dd>Discharging with constant current / constant power.</dd>
   <dt>DCIR</dt><dd>Direct-current internal resistance, measured with a load pulse.</dd>
-  <dt>FactoryMode</dt><dd>Firmware mode of the original board (GPIO 47 high): ready to use with the firmware defaults.</dd>
+  <dt>ESP32 Engine</dt><dd>Reusable foundation for ESP32 projects (Wi-Fi, web interface, settings, storage, updates and more) on which EBCTester V3 is built.</dd>
+  <dt>Factory / maker</dt><dd>Hardware mode, detected from GPIO 47 at the first start: original board with fixed pins, or self-built device with pins entered on the Hardware page.</dd>
   <dt>Frame</dt><dd>One message between EBCTester and the tester.</dd>
-  <dt>MakerMode</dt><dd>Firmware mode of self-built devices (GPIO 47 low or open): hardware configured in Maker Settings.</dd>
+  <dt>Module</dt><dd>A function of the firmware with its own state and settings card (for example Network, Storage, EBC tester).</dd>
   <dt>NVS</dt><dd>Non-volatile storage in the ESP32 flash for settings.</dd>
-  <dt>NTP</dt><dd>Network Time Protocol – see SNTP.</dd>
+  <dt>NTP</dt><dd>Network Time Protocol – time synchronisation over the Internet.</dd>
   <dt>OTA</dt><dd>Over-the-air – firmware update over Wi-Fi.</dd>
   <dt>RTC</dt><dd>Real-time clock – the DS3231 chip that keeps the time while the device is off.</dd>
   <dt>Segment</dt><dd>Section of a test run with one operating mode.</dd>
-  <dt>SNTP</dt><dd>Simple Network Time Protocol – time synchronisation over the Internet.</dd>
+  <dt>Skin</dt><dd>Design (colour set) of the web interface.</dd>
   <dt>SOC</dt><dd>State of charge in percent.</dd>
   <dt>Test run</dt><dd>Recording of one manual operation, plan or DCIR test with all its measurements.</dd>
+  <dt>Update generation</dt><dd>Group of firmware versions with the same partition table and bootloader; only versions of the same generation are installed by update.</dd>
   <dt>UTC</dt><dd>Coordinated Universal Time – the time base of all stored time stamps.</dd>
   <dt>WS2812</dt><dd>RGB LED with integrated driver; several LEDs are connected in a chain on one data line.</dd>
 </dl>

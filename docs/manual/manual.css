@@ -109,3 +109,8 @@ figure svg { max-width: 100%; }
 .badge.maker { background: #b4621a; } .badge.factory { background: #2d7a57; }
 dl.glossary dt { font-weight: 700; color: #1e4d3a; float: left; width: 30mm; clear: left; }
 dl.glossary dd { margin: 0 0 1.8mm 32mm; }
+
+/* Author's note (V3 introduction) */
+.quote { border-left: 3pt solid #9fd0b5; background: #f4faf6; padding: 2.4mm 4mm; margin: 2mm 0 4mm 0; font-style: italic; color: #33403a; page-break-inside: avoid; }
+.quote p { margin: 0 0 1.5mm 0; }
+.quote .sig { font-style: normal; font-weight: 600; text-align: right; margin: 0; }

@@ -3,13 +3,12 @@
 <section class="part-page">
   <h1 class="part-title">Part I – Operating Manual</h1>
   <only factory><p>This part explains how to set up and use an EBCTester with the original board:
-    connecting the tester, logging in, entering batteries, running manual tests, test plans and
-    internal-resistance measurements, and reviewing and managing the recorded data. No programming or
-    electronics knowledge is needed – the device is ready to use as delivered.</p></only>
+    installing or upgrading the firmware, connecting the tester, logging in, entering batteries, running
+    manual tests, test plans and internal-resistance measurements, and reviewing and managing the recorded
+    data. No programming or electronics knowledge is needed.</p></only>
   <only maker><p>This part explains how to bring a self-built EBCTester into operation and use it from
-    day to day: wiring requirements, installing the firmware, configuring the hardware in
-    Maker Settings, activating the configuration, and then running tests and managing the recorded
-    data.</p></only>
+    day to day: hardware requirements, installing the firmware, entering the pins on the Hardware page,
+    activating the configuration, and then running tests and managing the recorded data.</p></only>
 </section>
 
 <h2 class="chapter">Introduction</h2>
@@ -63,6 +62,34 @@ You can close the browser at any time: the test continues and keeps being record
 <figcaption>System overview</figcaption>
 </figure>
 
+<h3>EBCTester V3 and ESP32 Engine</h3>
+<p>This manual describes <b>firmware version 3</b>. Version 3 keeps all battery-testing functions of
+version 2 – dashboard, batteries, manual control, test plans, internal resistance, MariaDB and Home Assistant –
+but is built on a new foundation, <b>ESP32 Engine</b>.</p>
+<div class="quote"><p>Every ESP32 project needs the same foundation: Wi-Fi with a setup access point, a web
+interface with login, settings, firmware updates, an SD card, languages, status LEDs and a clock. In V2 these
+parts grew inside EBCTester and two helper packages. For my next projects I did not want to start from scratch
+again, so I moved this foundation into ESP32 Engine, a separate set of reusable modules. EBCTester V3 now
+contains only what is specific to battery testing; everything else comes from the engine and improves for all
+my projects at once.</p><p class="sig">– Thomas Stoll</p></div>
+<p>For you as a user this means:</p>
+<ul>
+  <li>The web interface has a new layout with two sections, <span class="ui">Tester</span> and
+  <span class="ui">Administration</span>. Pages and menu paths differ from version 2.</li>
+  <li>All settings are on one page, <span class="ui">Administration → Settings</span>, one card per function.
+  Optional functions (MQTT, MariaDB, debug log) are switched on and off there.</li>
+  <li>New: a file manager for the SD card and the internal memory, skins (designs) for the web interface, a
+  freely assignable LED list, and an integrity check for the SD database.</li>
+  <li>Updates are refused while a test or recording runs.</li>
+</ul>
+<div class="caution"><b>Upgrading from version 2</b>Version 3 uses a new memory layout and cannot be installed
+with the update function of version 2 – a V2 device is not even offered version 3. Install it once over USB,
+with the web flasher and <span class="ui">Erase device</span> ticked (see <a href="#ref:Installing or upgrading the firmware">Installing or upgrading the firmware</a>).
+The settings of version 2 (Wi-Fi, passwords, tester model) are not taken over and must be entered again. The SD
+card and its database are not changed: all batteries, plans and recorded test runs remain available.</div>
+<p>How the engine works internally is not part of this manual. Developers find it in the
+<i>ESP32 Engine Programming Manual</i> (github.com/Gemelon/ESP32-Engine).</p>
+
 <h3>Main features</h3>
 <ul>
   <li><b>No PC needed during a test.</b> Manual operations and automatic test plans run on the ESP32-S3.</li>
@@ -71,35 +98,35 @@ You can close the browser at any time: the test continues and keeps being record
   <li><b>Test plans</b> with up to 10 steps: constant-current discharge, constant-power discharge, CC/CV charge, wait and repeat.</li>
   <li><b>Internal resistance (DCIR)</b> by a load-pulse test with three separate results (by default after 1, 5 and 10 seconds), optionally with automatic preparation to a target state of charge.</li>
   <li><b>Test-run management:</b> search, filter, rename and delete recorded runs.</li>
-  <li><b>Real-time clock:</b> the DS3231 keeps date and time without Internet access, so measurements receive correct time stamps even when the device runs only on its own access point.<only maker> Optional on self-built devices.</only> The current device time is shown in the header.</li>
-  <li><b>Configurable status LEDs:</b> each WS2812 LED – the two on the board and up to 14 more in an extension chain – can show the tester mode or the message traffic with the tester, and optionally the firmware-update state.</li>
+  <li><b>File manager:</b> browse, upload and download files on the SD card and in the internal memory without removing the card.</li>
+  <li><b>Real-time clock:</b> the DS3231 keeps date and time without Internet access, so measurements receive correct time stamps even when the device runs only on its own access point.<only maker> Optional on self-built devices.</only></li>
+  <li><b>Status LEDs:</b> each LED of the chain – the two on the board and up to 14 more – shows the system state, the tester state or nothing.</li>
   <li><b>Optional</b> backup to a MariaDB server (for example on a NAS), Home Assistant integration via MQTT and a live debug log.</li>
   <li><b>Manual firmware updates</b> over Wi-Fi: new versions are announced, but only installed after you confirm.</li>
-  <li><b>Languages:</b> English and German built in; additional languages can be loaded from the SD card.</li>
-  <only maker><li><b>Maker Settings:</b> all hardware-related settings (UART, SD and RTC pins, LED, network and update defaults) are configured in the browser and stored on the device – no rebuild of the firmware is needed for your own wiring.</li></only>
+  <li><b>Languages and designs:</b> English and German built in; further languages and skins can be loaded from files.</li>
+  <only maker><li><b>Maker mode:</b> the pins of your own wiring (UARTs, SD card, LEDs, clock) are entered in the browser on the Hardware page – no rebuild of the firmware is needed.</li></only>
 </ul>
 
-<h3>Factory and Maker devices</h3>
-<p>The same firmware runs on the original EBCTester board and on self-built devices. At the very first
-start it decides which of two modes applies, based on the level of GPIO 47:</p>
+<h3>Factory and maker devices</h3>
+<p>The same firmware runs on the original EBCTester board and on self-built devices. At the very first start it
+decides which of two hardware modes applies, based on the level of GPIO 47:</p>
 <table>
   <thead><tr><th>Mode</th><th>Detected when</th><th>Behaviour</th></tr></thead>
   <tbody>
-  <tr><td class="k"><span class="badge factory">FactoryMode</span></td><td>GPIO 47 is pulled high (original board: solder jumper JP1 closed to 3.3 V, as delivered)</td>
+  <tr><td class="k"><span class="badge factory">Factory</span></td><td>GPIO 47 is pulled high (original board: solder jumper JP1 bridged to 3.3 V, as delivered)</td>
       <td>Starts immediately with the pin assignment of the original board. All functions are available at once.</td></tr>
-  <tr><td class="k"><span class="badge maker">MakerMode</span></td><td>GPIO 47 is low or not connected</td>
-      <td>Starts with all hardware outputs switched off. Only the Wi-Fi access point and the web interface run until the maker has entered and activated the hardware configuration in <span class="ui">Maker Settings</span>.</td></tr>
+  <tr><td class="k"><span class="badge maker">Maker</span></td><td>GPIO 47 is low or not connected</td>
+      <td>No function uses a GPIO until the pins have been entered on <span class="ui">Administration → Hardware</span> and the configuration is active. Until then only the Wi-Fi access point and the web interface run.</td></tr>
   </tbody>
 </table>
 <only factory><p>This manual describes the <b>Factory Edition</b>. If you have built your own device, use the
-<b>Maker Edition</b> of this manual instead – it also covers the configuration of your hardware and contains a
-detailed technical reference.</p></only>
+<b>Maker Edition</b> instead – it also covers the hardware configuration and contains a detailed technical
+reference.</p></only>
 <only maker><p>This manual describes the <b>Maker Edition</b>. Owners of an original EBCTester board in its
 delivered state use the Factory Edition. The operation of the battery-tester functions is identical in both
-editions; the Maker Edition additionally covers the hardware configuration and contains the detailed
-technical reference.</p></only>
-<p>The mode is detected only once and then stored. It is detected again only after the device
-configuration has been reset (see <a href="#ref:Device reset">Device reset</a>).</p>
+editions.</p></only>
+<p>The mode is detected only once and then stored. It is detected again only after a factory reset (see
+<a href="#ref:System">System</a>).</p>
 
 <h3>Supported testers</h3>
 <p>The firmware recognises a range of ZKE models by the identifier in their status messages. Only the models
@@ -124,17 +151,18 @@ share your results via the GitHub project so the model can be enabled.</div>
 <h3>What you need</h3>
 <ul>
 <only factory>
-  <li>An EBCTester board with installed firmware (as delivered).</li>
+  <li>An EBCTester board.</li>
   <li>A supported ZKE tester and a cable from the board's 6-pin connector J4 to the tester's serial (TTL) port.</li>
   <li>Power: the 19 V supply of the EBC-A20 (through J4) or a USB-C power supply.</li>
   <li>A 2.4 GHz antenna (the ESP32-S3-WROOM-1U module has no on-board antenna).</li>
+  <li>For installing or upgrading the firmware: a desktop PC with Chrome or Edge and a USB-C data cable.</li>
 </only>
 <only maker>
-  <li>An ESP32-S3 module or board with <b>16 MB flash</b> (for example ESP32-S3-WROOM-1(U)-N16R8 or an ESP32-S3-DevKitC-1 N16R8). The partition table does not fit smaller flash sizes.</li>
+  <li>An ESP32-S3 module or board with <b>16 MB flash</b> and octal PSRAM (for example ESP32-S3-WROOM-1(U)-N16R8 or an ESP32-S3-DevKitC-1 N16R8). The partition table does not fit smaller flash sizes.</li>
   <li>A bidirectional <b>3.3 V ↔ 5 V level shifter</b> for the tester UART (the tester uses 5 V TTL; ESP32 pins are not 5 V tolerant).</li>
-  <li>A microSD socket wired for 4-bit SDMMC or SPI, with 10 kΩ pull-ups on the data and command lines.</li>
-  <li>Optionally one or more WS2812 RGB LEDs as status indicators.</li>
-  <li>Optionally a DS3231 real-time clock (module or chip) with backup cell, for correct time stamps without Internet.</li>
+  <li>A microSD socket wired for 4-bit SDMMC, 1-bit SDMMC or SPI, with 10 kΩ pull-ups on the data and command lines.</li>
+  <li>Optionally a chain of WS2812 RGB LEDs as status indicators.</li>
+  <li>Optionally a DS3231 or PCF8563 real-time clock with backup cell, for correct time stamps without Internet.</li>
   <li>A supported ZKE tester, a suitable cable and a 5 V or USB supply for the ESP32.</li>
   <li>A PC with a USB cable for the first installation of the firmware.</li>
 </only>
@@ -153,5 +181,5 @@ above their maximum voltage or discharged below their minimum voltage.</div>
   <li>If the serial connection is lost, EBCTester cannot guarantee that the tester stops. Check the tester locally after any connection error.</li>
   <li>Use cables and connectors rated for the test current, and keep the test setup on a non-flammable surface.</li>
   <li>The web interface uses unencrypted HTTP. Use it only in your own trusted network or through the device's protected access point – never expose it to the Internet.</li>
-  <only maker><li>Wrong pin assignments can damage your hardware, for example when an output is configured on a pin that is driven by another circuit. Check every GPIO in Maker Settings against your wiring before activating the configuration.</li></only>
+  <only maker><li>Wrong pin assignments can damage your hardware, for example when an output is configured on a pin that is driven by another circuit. Check every GPIO on the Hardware page against your wiring before activating the configuration.</li></only>
 </ul>

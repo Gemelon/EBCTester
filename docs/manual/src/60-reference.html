@@ -2,229 +2,48 @@
      SPDX-License-Identifier: Apache-2.0 -->
 <section class="part-page">
   <h1 class="part-title">Part II – Technical Reference</h1>
-  <only factory><p>This part summarises the technical data of the EBCTester board and the firmware: start-up
-    behaviour, connectors, firmware defaults, data storage, interfaces and security. A complete reference for
-    developers and makers is contained in the Maker Edition of this manual.</p></only>
+  <only factory><p>This part summarises the technical data of the EBCTester board and the firmware: architecture,
+    connectors and pin assignment, communication with the tester, data storage, interfaces, updates and
+    security. It is not needed for normal operation.</p></only>
   <only maker><p>This part is intended for readers who build the hardware themselves, compile the firmware,
-    integrate EBCTester into other systems or want to understand how it works internally. It covers the
-    start-up and configuration logic, the reference circuit, connectors and parts, firmware configuration,
-    the tester protocol, data storage, interfaces and security.</p></only>
+    or connect EBCTester to other systems. Functions provided by ESP32 Engine are described in the
+    <i>ESP32 Engine Programming Manual</i>; this part refers to it where needed.</p></only>
 </section>
 
 <h2 class="chapter">System architecture</h2>
-<only factory>
-<p>The firmware is written in C/C++ with Espressif's ESP-IDF 6.0.1 for the ESP32-S3. Tester communication,
-test control, recording, the charts and the optional services are separate components; networking, firmware
-updates and SD-card handling are reusable libraries (OTA Suite, SD Card Manager).</p>
-</only>
-<only maker>
-<h3>Firmware structure</h3>
-<p>The firmware is written in C/C++ with Espressif's ESP-IDF 6.0.1 for the ESP32-S3. It is divided into
-functional components; the main program only initialises services. Networking, updates and SD-card handling
-are separate, reusable repositories included as Git submodules under <code>external/</code>.</p>
+<p>EBCTester V3 consists of application modules on top of <b>ESP32 Engine</b>, a reusable foundation for ESP32
+projects by the same author. The engine provides the general functions; EBCTester only adds what is specific to
+battery testing.</p>
 <table>
-  <thead><tr><th>Repository / component</th><th>Responsibility</th></tr></thead>
+  <thead><tr><th>Layer</th><th>Modules</th><th>Functions</th></tr></thead>
   <tbody>
-  <tr><td class="k">ebc_config</td><td>Central device configuration in NVS, GPIO 47 mode detection, validation, reset functions</td></tr>
-  <tr><td class="k">main</td><td>Start-up sequence; Maker Settings tab and device reset (ebc_config_web); DS3231 driver and time synchronisation (rtc_clock, ds3231_time); LED function groups (led_policy, led_settings)</td></tr>
-  <tr><td class="k">ebc_link</td><td>UARTs, frame parser, model detection and communication with the tester</td></tr>
-  <tr><td class="k">test_control / test_store</td><td>Manual control, test plans, batteries, recording of test runs</td></tr>
-  <tr><td class="k">resistance_test</td><td>DCIR preparation, load pulse and evaluation</td></tr>
-  <tr><td class="k">sqlite3 / battery_database</td><td>SQLite adapter, SD file-system layer and database schema</td></tr>
-  <tr><td class="k">battery_dashboard</td><td>Measurements tab, charts (Chart.js) and test-run management</td></tr>
-  <tr><td class="k">mariadb_sync</td><td>Incremental backup to MariaDB</td></tr>
-  <tr><td class="k">ha_mqtt</td><td>Optional Home Assistant MQTT integration</td></tr>
-  <tr><td class="k">ui_localization / debug_log</td><td>Additional SD languages; in-memory log and Debug tab</td></tr>
-  <tr><td class="k">ota-suite</td><td>Wi-Fi provisioning, access point, web server and shared UI, login, manual OTA updates, status LED</td></tr>
-  <tr><td class="k">sd-card-manager</td><td>SDMMC/SPI driver, card detection, shared storage lock, file-management tab</td></tr>
+  <tr><td class="k">ESP32 Engine</td><td>core, network, web, storage, i18n, skins, ota, status LED, RTC, log</td><td>Module start and settings, Wi-Fi and access point, web server with login, internal memory (LittleFS) and SD card, file manager, languages, designs, firmware updates, status LEDs, real-time clock, debug log, Overview, Settings, System and Hardware pages</td></tr>
+  <tr><td class="k">EBCTester</td><td>tester, tester_web, dashboard, mqtt, mariadb, ebct, mdns, brand</td><td>Tester protocol and state machine, test plans, recording, battery database, internal resistance, tester pages, dashboard and test runs, Home Assistant, MariaDB, update guard and LED function "Tester", <code>.local</code> name, EBCTester design</td></tr>
   </tbody>
 </table>
+<p>Every module has a state (running, disabled, failed, blocked, waiting), shown on the Overview page. A failing
+optional module does not stop the others: for example a missing MariaDB server or MQTT broker never affects
+recording.</p>
+<p>All settings are stored in the NVS area of the flash, one group per module. The run state that changes during a
+test – manual and automatic mode, selected model and battery, current and running plan, internal-resistance
+parameters – is stored as files in the internal memory (<code>/flash/state</code>), so it survives a restart.</p>
+<only maker><p>Details: <code>docs/ARCHITECTURE_V3.md</code> in the EBCTester repository and the
+<i>ESP32 Engine Programming Manual</i>, chapter "Architecture".</p></only>
 <h3>Data flow</h3>
-</only>
-<p>The tester sends a status message roughly once per second. <code>ebc_link</code> checks each message
-(checksum, model identifier) and passes it to the controller. While a test is active, <code>test_store</code>
-averages a configurable number of messages (default 20, about one stored measurement every 20 seconds) and
-writes the measurement in a database transaction to the SD card. Plans and DCIR tests are state machines
-running in their own tasks; they react to the received messages and send commands to the tester. The web
-interface only reads data and sends commands through authenticated HTTP requests – it is never needed for a
-test to continue.</p>
+<p>The tester sends about one status frame per second. EBCTester checks each frame, averages a configurable number
+of frames (default 20) into one measurement and writes it into the SQLite database on the SD card. Measurements
+wait in memory while the SD card is busy (up to 3000 measurements). At the same moment the measurement is
+published to Home Assistant if MQTT is on. The MariaDB backup later copies the stored data from the SD card. The
+browser reads all charts from the database on the SD card.</p>
 
-<h2 class="chapter">Start-up and device configuration</h2>
-
-<h3>Start-up sequence</h3>
-<p>Before any other service starts, the firmware loads the device configuration from the non-volatile storage
-(NVS) of the ESP32. Only on a new device, or if the stored configuration is not valid, does it create a new one
-and detect the firmware mode:</p>
-<figure class="w80">
-<svg viewBox="0 0 560 360" xmlns="http://www.w3.org/2000/svg" font-family="Inter, DejaVu Sans, sans-serif" font-size="10">
-  <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1e4d3a"/></marker></defs>
-  <g stroke="#1e4d3a" stroke-width="1.3" fill="none">
-    <line x1="140" y1="42" x2="140" y2="62" marker-end="url(#a2)"/>
-    <line x1="140" y1="112" x2="140" y2="134" marker-end="url(#a2)"/>
-    <line x1="210" y1="87" x2="388" y2="87" marker-end="url(#a2)"/>
-    <line x1="140" y1="170" x2="140" y2="190" marker-end="url(#a2)"/>
-    <line x1="140" y1="240" x2="140" y2="262" marker-end="url(#a2)"/>
-    <line x1="140" y1="296" x2="140" y2="316" />
-    <line x1="140" y1="316" x2="388" y2="316" />
-    <line x1="460" y1="316" x2="460" y2="304" marker-end="url(#a2)"/>
-    <line x1="460" y1="110" x2="460" y2="128" marker-end="url(#a2)"/>
-    <line x1="460" y1="170" x2="460" y2="190" marker-end="url(#a2)"/>
-    <line x1="460" y1="240" x2="460" y2="258" marker-end="url(#a2)"/>
-  </g>
-  <rect x="70" y="12" width="140" height="30" rx="15" fill="#e3efe8" stroke="#2d7a57"/>
-  <text x="140" y="31" text-anchor="middle" font-weight="700">Power on / restart</text>
-  <polygon points="140,62 210,87 140,112 70,87" fill="#fff" stroke="#2d7a57"/>
-  <text x="140" y="84" text-anchor="middle">Valid configuration</text><text x="140" y="96" text-anchor="middle">in NVS?</text>
-  <text x="296" y="81" text-anchor="middle" font-size="9" fill="#2d7a57" font-weight="700">yes</text>
-  <text x="152" y="128" font-size="9" fill="#b4621a" font-weight="700">no (new / invalid)</text>
-  <rect x="60" y="134" width="160" height="36" rx="5" fill="#fff" stroke="#2d7a57"/>
-  <text x="140" y="149" text-anchor="middle">Load firmware defaults</text><text x="140" y="162" text-anchor="middle" fill="#4f5e56" font-size="9">(from the build configuration)</text>
-  <rect x="60" y="190" width="160" height="50" rx="5" fill="#fff" stroke="#2d7a57"/>
-  <text x="140" y="208" text-anchor="middle">Sample GPIO 47</text>
-  <text x="140" y="221" text-anchor="middle" fill="#4f5e56" font-size="9">high → FactoryMode, active</text>
-  <text x="140" y="233" text-anchor="middle" fill="#4f5e56" font-size="9">low / open / error → MakerMode, inactive</text>
-  <rect x="60" y="262" width="160" height="34" rx="5" fill="#fff" stroke="#2d7a57"/>
-  <text x="140" y="283" text-anchor="middle">Store configuration in NVS</text>
-  <rect x="390" y="64" width="140" height="46" rx="5" fill="#fff" stroke="#2d7a57"/>
-  <text x="460" y="83" text-anchor="middle">Use stored mode and</text><text x="460" y="96" text-anchor="middle">configuration</text>
-  <polygon points="460,128 530,149 460,170 390,149" fill="#fff" stroke="#2d7a57"/>
-  <text x="460" y="152" text-anchor="middle">ConfigAktive = 1?</text>
-  <rect x="390" y="190" width="140" height="50" rx="5" fill="#eaf6ef" stroke="#2d7a57"/>
-  <text x="460" y="207" text-anchor="middle" font-weight="700">yes: all services</text>
-  <text x="460" y="220" text-anchor="middle" font-size="9" fill="#4f5e56">UARTs, SD, LED, Wi-Fi station,</text>
-  <text x="460" y="232" text-anchor="middle" font-size="9" fill="#4f5e56">recording, MQTT, updates</text>
-  <rect x="390" y="258" width="140" height="46" rx="5" fill="#fdf6e3" stroke="#d39b1c"/>
-  <text x="460" y="276" text-anchor="middle" font-weight="700">no: setup only</text>
-  <text x="460" y="290" text-anchor="middle" font-size="9" fill="#4f5e56">access point + web interface</text>
-  <text x="280" y="344" text-anchor="middle" font-size="9" fill="#6b7a72">Both paths end with the web interface on http://192.168.4.1</text>
-</svg>
-<figcaption>Start-up sequence and mode selection</figcaption>
-</figure>
-<p>A valid stored configuration always takes precedence: GPIO 47 is evaluated only when a new configuration
-is created – on a new device, after a device reset or when the stored data is damaged.</p>
-
-<h3>Firmware modes</h3>
-<table>
-  <thead><tr><th></th><th>FactoryMode</th><th>MakerMode</th></tr></thead>
-  <tbody>
-  <tr><td class="k">Selected by</td><td>GPIO 47 high at the first start</td><td>GPIO 47 low, open or inconsistent at the first start</td></tr>
-  <tr><td class="k">Configuration at first start</td><td>Active (ConfigAktive = 1)</td><td>Inactive (ConfigAktive = 0)</td></tr>
-  <tr><td class="k">Hardware configuration</td><td>Firmware defaults (pin assignment of the original board); not editable in the browser</td><td>Firmware defaults as a proposal; edited in <span class="ui">Maker Settings</span></td></tr>
-  <tr><td class="k">Maker Settings tab</td><td>not present</td><td>present</td></tr>
-  <tr><td class="k">Settings-change confirmation</td><td>always on</td><td>can be switched off in Maker Settings</td></tr>
-  <tr><td class="k">Access-point password</td><td>firmware default</td><td>editable in Maker Settings</td></tr>
-  <tr><td class="k">Real-time clock</td><td>always enabled, GPIO 14/15/16 enforced</td><td>optional, off by default, pins editable</td></tr>
-  </tbody>
-</table>
-<p>While the configuration is inactive, no tester or dongle UART, SD card, status LED, I²C bus or RTC, Wi-Fi station
-connection, time synchronisation, update check, recorder or MQTT client is started. Only the access point and
-the web interface run. The flash memory, the PSRAM and the USB console of the ESP32 are outside this
-guarantee.</p>
-
-<h3>GPIO 47 detection</h3>
-<p>The level of GPIO 47 is determined without loading the pin permanently:</p>
+<h3>Start-up and hardware mode</h3>
 <ol>
-  <li>The internal pull-up is switched on; after 200 µs the pin is read.</li>
-  <li>The internal pull-down is switched on; after 200 µs the pin is read again.</li>
-  <li>Steps 1–2 are repeated three times. Afterwards both pull resistors are switched off and the pin is disabled, so no current flows through the internal resistor during operation.</li>
+  <li>The engine initialises the settings, the internal memory and all modules in the order of their dependencies.</li>
+  <li>On the very first start (and after a factory reset) GPIO 47 is read with pull-down and pull-up, never driven: driven high from outside = <b>factory</b>, low, open or unstable = <b>maker</b>. The result is stored.</li>
+  <li>Factory: all hardware settings have the values of the original board (see <a href="#ref:GPIO assignment of the board">GPIO assignment of the board</a>). Maker: modules that use GPIOs wait until the hardware configuration is active.</li>
+  <li>The real-time clock sets the system time, the SD card is mounted and the database is opened in the background. The web interface is available after a few seconds, also without SD card.</li>
+  <li>10 seconds after all modules have started, the system counts as stable; a newly installed firmware is then confirmed (rollback protection).</li>
 </ol>
-<table>
-  <thead><tr><th>Read with pull-up</th><th>Read with pull-down</th><th>Result</th><th>Mode</th></tr></thead>
-  <tbody>
-  <tr><td class="c">1</td><td class="c">0</td><td>open (pin follows the internal resistor)</td><td>MakerMode</td></tr>
-  <tr><td class="c">0</td><td class="c">0</td><td>low (tied to GND)</td><td>MakerMode</td></tr>
-  <tr><td class="c">1</td><td class="c">1</td><td>high (tied to 3.3 V)</td><td>FactoryMode</td></tr>
-  <tr><td class="c">0</td><td class="c">1</td><td>inconsistent (interference)</td><td>MakerMode, warning in the log</td></tr>
-  </tbody>
-</table>
-<p>The pull-up is "1" only if it is 1 in all three passes; the pull-down result is "1" if it is 1 in any pass.
-An external connection must be clearly stronger than the internal resistors (about 45 kΩ): use a direct
-connection or a resistor of at most 10 kΩ. On the original board, solder jumper JP1 ties GPIO 47 directly to
-3.3 V (pads 1–2, as delivered) or to GND (pads 2–3).</p>
-
-<h3>Configuration storage</h3>
-<p>All hardware-related settings are stored in the NVS namespace <code>ebc_cfg</code>. After the first start the
-firmware uses only these stored values; the build configuration (sdkconfig) only supplies the defaults for a new
-configuration.</p>
-<only maker>
-<table>
-  <thead><tr><th>Key</th><th>Type</th><th>Content</th></tr></thead>
-  <tbody>
-  <tr><td class="k"><code>config</code></td><td>blob</td><td>Header (magic <code>0x45424332</code> "EBC2", structure version 3, payload length, CRC-32) followed by the complete configuration structure</td></tr>
-  <tr><td class="k"><code>FirmwareMode</code></td><td>u8</td><td>0 = MakerMode, 1 = FactoryMode</td></tr>
-  <tr><td class="k"><code>ConfigAktive</code></td><td>u8</td><td>0 = inactive (setup only), 1 = active</td></tr>
-  </tbody>
-</table>
-<p>The configuration is written in the order blob – FirmwareMode – ConfigAktive and then committed. The blob is
-written as a whole: after a power failure during writing either the old or the new version is present.</p>
-<p>Valid version-1 configurations are CRC-checked and migrated to version 2 without resetting existing values,
-mode or activation. RTC is enabled in FactoryMode, including existing version-2 installations. MakerMode
-preserves a saved RTC selection and defaults to off, including migration from version 1.</p>
-<h4>Validity check</h4>
-<p>A stored configuration is valid only if the namespace exists, the blob has the expected size, magic and
-structure version, the CRC-32 over the payload is correct, <code>FirmwareMode</code> exists and the content passes
-the general checks of <a href="#ref:Activation and validation">Activation and validation</a>. The start-up log reports
-the result: <i>new</i>, <i>new or invalid size/magic</i>, <i>version mismatch</i>, <i>CRC mismatch</i> or
-<i>valid</i>. A missing or invalid <code>ConfigAktive</code> starts the device inactive; an active
-configuration that fails the pin checks also starts inactive.</p>
-<p>If <code>nvs_flash_init()</code> reports a full or incompatible NVS partition (for example after an interrupted
-erase), the partition is erased and initialised again; the device then starts like a new one.</p>
-<h4>Stored values</h4>
-<table class="compact">
-  <thead><tr><th>Group</th><th>Values</th></tr></thead>
-  <tbody>
-  <tr><td class="k">tester</td><td>tester UART TX/RX/baud, dongle UART TX/RX/baud, averaging length, device ID, MQTT enabled</td></tr>
-  <tr><td class="k">ota</td><td>AP password, SNTP server, manifest URL, web (login) password, primary tabs, tab order, HTTP OTA allowed, status LED enabled and GPIO, settings-password confirmation, SD languages, session duration (1/7 days), browser login enabled</td></tr>
-  <tr><td class="k">sd</td><td>bus (0 = 4-bit SDMMC, 1 = SPI), SDMMC and SPI frequency, card-detect GPIO and active-high flag (structure version 3; new/reset default: active low), mount point, CLK/CMD/D0–D3, MISO/MOSI/CS/CLK</td></tr>
-  <tr><td class="k">rtc</td><td>RTC enabled, INT GPIO (reserved input), I²C SDA and SCL GPIO (structure version 2). FactoryMode forces enabled with GPIO 14/15/16 on every load and save.</td></tr>
-  </tbody>
-</table>
-<h4>Other NVS namespaces</h4>
-<table class="compact">
-  <thead><tr><th>Namespace</th><th>Content</th><th>Reset device configuration</th></tr></thead>
-  <tbody>
-  <tr><td class="k"><code>ebc_cfg</code></td><td>Device configuration, mode, ConfigAktive</td><td>erased</td></tr>
-  <tr><td class="k"><code>network</code></td><td>Wi-Fi station credentials</td><td>kept</td></tr>
-  <tr><td class="k"><code>tester</code></td><td>Tester model, current battery, plan, manual values, DCIR parameters</td><td>kept</td></tr>
-  <tr><td class="k"><code>ha_mqtt</code></td><td>Broker settings</td><td>kept</td></tr>
-  <tr><td class="k"><code>debug_log</code></td><td>Debug-log setting</td><td>kept</td></tr>
-  <tr><td class="k"><code>leds</code></td><td>LED count and function groups (versioned blob)</td><td>kept</td></tr>
-  <tr><td class="k">others</td><td>MariaDB settings, Wi-Fi driver data, OTA state</td><td>kept</td></tr>
-  </tbody>
-</table>
-<p><span class="ui">Erase all NVS settings including Wi-Fi</span> calls <code>nvs_flash_erase()</code> for the whole
-partition. Both resets end with <code>esp_restart()</code>; the next start runs the complete first-start
-sequence.</p>
-</only>
-<only factory>
-<p>The configuration is protected by a CRC-32 checksum and a structure version. If the stored data is damaged, the
-firmware creates a new configuration from its defaults at the next start. Wi-Fi credentials, the tester model,
-the current battery and plan, and the settings of the optional services are stored separately and are not
-affected by <span class="ui">Reset device configuration</span>.</p>
-</only>
-
-<h3>Firmware defaults</h3>
-<p>A new configuration takes these values from the firmware build. <only factory>They match the original
-board.</only><only maker>The release firmware uses the pin assignment of the original board, so that it works
-in FactoryMode without any setting. On a Maker device they are only a proposal in Maker Settings.</only></p>
-<table class="compact keep">
-  <thead><tr><th>Setting</th><th>Default</th><th>Setting</th><th>Default</th></tr></thead>
-  <tbody>
-  <tr><td class="k">Tester UART TX / RX</td><td>GPIO 10 / 11, 9600 Bd</td><td class="k">SD bus</td><td>SPI, 10 MHz</td></tr>
-  <tr><td class="k">Dongle UART TX / RX</td><td>GPIO 9 / 8, 9600 Bd</td><td class="k">SD SPI CLK / MOSI / MISO / CS</td><td>GPIO 6 / 7 / 5 / 17</td></tr>
-  <tr><td class="k">Averaging length</td><td>20 frames</td><td class="k">SDMMC CLK / CMD / D0–D3</td><td>GPIO 6 / 7 / 5 / 4 / 18 / 17</td></tr>
-  <tr><td class="k">Device ID</td><td><code>EBC-A20</code></td><td class="k">Card detect</td><td>GPIO 13 (low = card inserted)</td></tr>
-  <tr><td class="k">Status LED</td><td>on, GPIO 48</td><td class="k">Mount point</td><td><code>/sdcard</code></td></tr>
-  <tr><td class="k">Access-point password</td><td><code>ebctester</code></td><td class="k">Login password</td><td><code>ebctester</code>, 24 h, login required</td></tr>
-  <tr><td class="k">SNTP server</td><td><code>pool.ntp.org</code></td><td class="k">Settings confirmation</td><td>on</td></tr>
-  <tr><td class="k">MQTT</td><td>off</td><td class="k">HTTP OTA</td><td>off</td></tr>
-  <tr><td class="k">Real-time clock</td><td>INT / SDA / SCL = GPIO 14 / 15 / 16; Factory: on, Maker: off</td><td class="k">LED functions</td><td>2 LEDs: tester mode + OTA, message frames</td></tr>
-  </tbody>
-</table>
-<only maker><div class="caution"><b>Card-detect polarity</b>The original board is active-low
-(GPIO 13 reads low with a card inserted). Clear <span class="ui">Card detect active high (off: active low)</span>
-in Maker Settings and enter the actual detect GPIO. New/reset configurations default to active low;
-upgraded saved configurations retain active high until changed.</div></only>
 
 <h2 class="chapter">Hardware</h2>
 <p>The EBCTester board is a compact controller board. It contains no measurement circuit of its own – all
@@ -235,9 +54,9 @@ SD card, real-time clock and a level-shifted serial interface.</p>
   <tr><td class="k">Microcontroller</td><td>ESP32-S3-WROOM-1U-N16R8: dual-core 240 MHz, 16 MB flash, 8 MB octal PSRAM, Wi-Fi 2.4 GHz with u.FL antenna connector</td></tr>
   <tr><td class="k">Power supply</td><td>19 V via J4 (EBC-A20 adapter) or 5 V via USB-C, both may be connected</td></tr>
   <tr><td class="k">Storage</td><td>microSD socket, 4-bit SD mode, card-detect switch</td></tr>
-  <tr><td class="k">Real-time clock</td><td>DS3231 with CR2032 backup cell, always used in FactoryMode</td></tr>
+  <tr><td class="k">Real-time clock</td><td>DS3231 with CR2032 backup cell, used by the firmware to keep the time without network</td></tr>
   <tr><td class="k">Tester interface</td><td>2 × UART, 5 V TTL via TXS0104E level shifter</td></tr>
-  <tr><td class="k">Indicators</td><td>Power LED, 2 × WS2812B RGB LED (configurable function groups), chain extension J5</td></tr>
+  <tr><td class="k">Indicators</td><td>Power LED, 2 × WS2812B RGB LED (configurable role per LED), chain extension J5</td></tr>
   <tr><td class="k">Board size</td><td>80 × 80 mm, 4 × M3 mounting holes (connected to GND)</td></tr>
   <tr><td class="k">Revision</td><td>Schematic revision 1 (2 November 2026), PCB marking "EBCTester V1.0", date code 20261103</td></tr>
   </tbody>
@@ -332,11 +151,11 @@ ESP32 drives the data line with 3.3 V. To keep this level above the input-high t
 supplied through the Schottky diode D5, which lowers its supply by about 0.3 V. LED2 receives the regenerated 5 V
 signal from LED1. The data output of LED2 is led through R16 (470 Ω) to connector J5, so that further WS2812B LEDs
 can be added to the chain. The firmware drives up to 16 LEDs in this chain; their function is set in
-<span class="ui">Settings → LEDs</span>.</p>
+the LED list under <span class="ui">Settings → Status LED</span>.</p>
 <h4>Power-OK LED and mode jumper</h4>
 <p>D6 is connected to +3.3 V through R14 (470 Ω) and lights up as soon as the 3.3 V supply is present – independently
 of the firmware. The three-pad solder jumper JP1 ties GPIO 47 to +3.3 V (pads 1–2, bridged as delivered) or to GND
-(pads 2–3) and selects the firmware mode at the first start.</p>
+(pads 2–3) and selects the hardware mode at the first start.</p>
 </only>
 
 <h3>Connectors</h3>
@@ -353,18 +172,8 @@ of the firmware. The three-pad solder jumper JP1 ties GPIO 47 to +3.3 V (pads 1�
   </tbody>
 </table>
 <p>TX/RX are named from the ESP32's point of view. Exception: on the original board, the dongle pins are used opposite
-to their PCB net names (EBCTester sends on pin 6 and receives on pin 5); firmware 2.1.17 and later configure
-GPIO 9 as dongle TX and GPIO 8 as dongle RX. Enable the PC dongle bridge under Settings → EBC tester,
-save and restart. While active, only the PC software controls the tester. EBCTester does not record the run.
-End the PC test before restarting to return to normal operation. While active, the <span class="ui">Bridge log</span>
-tab lists the forwarded bytes in both directions with timestamps, decoded frames, checksum results and UART error
-counters. Parity or framing errors usually indicate a wrong baud rate, parity or wiring.</p>
-<p>If the log stays empty, check the RX levels shown in the tab: an idle UART line is high, a permanently low
-pin suggests a missing connection, an unpowered dongle or swapped TX/RX lines. <span class="ui">Send connect to
-tester</span> checks UART1; the tester should answer with status frames. <span class="ui">Send test text to
-PC</span> writes <code>EBCTester UART2 test</code> to the dongle; open its COM port in a terminal program at
-9600 baud, 8 data bits, odd parity, 1 stop bit. Do not use these buttons while the PC software controls the
-tester.</p>
+to their PCB net names – EBCTester sends to the dongle on pin 6 (GPIO 9) and receives on pin 5 (GPIO 8). The dongle
+UART is only used by the PC dongle bridge (see <a href="#ref:Bridge log (PC dongle bridge)">Bridge log</a>).</p>
 <h4>J3 – expansion connector (JST XH, 14-pin, 2.5 mm)</h4>
 <table class="compact">
   <thead><tr><th>Pin</th><th>Signal</th><th>Pin</th><th>Signal</th></tr></thead>
@@ -396,13 +205,13 @@ GPIOs are not used by the current firmware. Its 3.3 V GPIOs are not 5 V tolerant
 <table class="compact">
   <thead><tr><th>Position</th><th>GPIO 47</th><th>Mode at the first start</th></tr></thead>
   <tbody>
-  <tr><td>Pads 1–2 bridged (as delivered)</td><td>high (3.3 V)</td><td>FactoryMode</td></tr>
-  <tr><td>Bridge 1–2 cut, pads 2–3 bridged</td><td>low (GND)</td><td>MakerMode</td></tr>
-  <tr><td>Bridge cut, all pads open</td><td>open</td><td>MakerMode</td></tr>
+  <tr><td>Pads 1–2 bridged (as delivered)</td><td>high (3.3 V)</td><td>Factory</td></tr>
+  <tr><td>Bridge 1–2 cut, pads 2–3 bridged</td><td>low (GND)</td><td>Maker</td></tr>
+  <tr><td>Bridge cut, all pads open</td><td>open</td><td>Maker</td></tr>
   </tbody>
 </table>
-<p>GPIO 47 is not a strapping pin, so every position is safe for booting. A change takes effect only after a device
-reset (see <a href="#ref:Device reset">Device reset</a>).</p>
+<p>GPIO 47 is not a strapping pin, so every position is safe for booting. A change takes effect only after a factory
+reset (see <a href="#ref:System">System</a>).</p>
 
 <only maker>
 <h3>Test points</h3>
@@ -442,7 +251,7 @@ point.</p>
 <only maker>
 <h3>Pins and wiring rules</h3>
 <table class="compact">
-  <thead><tr><th>GPIO</th><th>Use</th><th>Accepted in Maker Settings</th></tr></thead>
+  <thead><tr><th>GPIO</th><th>Use</th><th>Accepted on the Hardware page</th></tr></thead>
   <tbody>
   <tr><td>0, 3, 45, 46</td><td>Strapping pins (boot mode, JTAG, flash voltage)</td><td>accepted, but avoid</td></tr>
   <tr><td>19, 20</td><td>Native USB (flashing, console)</td><td>rejected</td></tr>
@@ -554,6 +363,7 @@ ground of the board. The schematic is printed in <a href="#ref:Appendix C – Sc
 <code>docs/EBCTester_Schematic.pdf</code>.</p>
 </only>
 
+
 <only maker>
 <h2 class="chapter">Building the hardware</h2>
 <p>This chapter shows how to build an EBCTester yourself. There are two ways:</p>
@@ -561,9 +371,9 @@ ground of the board. The schematic is printed in <a href="#ref:Appendix C – Sc
   <thead><tr><th>Way</th><th>Suited for</th><th>Firmware mode</th></tr></thead>
   <tbody>
   <tr><td class="k">Original PCB</td><td>A compact, robust device with power supply from the EBC-A20, RTC and LEDs on board. Order the board assembled with the BOM files from the repository and the production data described in <a href="#ref:Hardware">Hardware</a>.</td>
-      <td>FactoryMode if JP1 is left bridged (1–2): no configuration needed</td></tr>
+      <td>factory mode if JP1 is left bridged (1–2): no configuration needed</td></tr>
   <tr><td class="k">Module build</td><td>Quick start with ready-made breakout modules on a perfboard or breadboard. Every function of the original circuit can be replaced by a module.</td>
-      <td>MakerMode (GPIO 47 open): pins entered in Maker Settings</td></tr>
+      <td>maker mode (GPIO 47 open): pins entered on the Hardware page</td></tr>
   </tbody>
 </table>
 <p>The circuit of the original board is the reference for both ways. The complete schematic is printed in
@@ -586,7 +396,7 @@ template for your own module build:</p>
   the tester.</li>
   <li><b>Tester connector</b> (white JST socket) with a twisted cable to the serial port of the EBC-A20.</li>
 </ul>
-<p>Pin assignment of the prototype (as entered in Maker Settings):</p>
+<p>Pin assignment of the prototype (as entered on the Hardware page):</p>
 <table class="compact">
   <thead><tr><th>Function</th><th>GPIO</th><th>Function</th><th>GPIO</th></tr></thead>
   <tbody>
@@ -597,7 +407,7 @@ template for your own module build:</p>
 </table>
 <p>These are the same pins as on the original board: in SPI mode, MISO uses the D0 line, MOSI the CMD line and
 CS the D3 line of the SDMMC wiring. A board wired like this can therefore be switched between SPI and 4-bit SDMMC
-in Maker Settings if all six SD lines are connected.</p>
+on the Hardware page if all six SD lines are connected.</p>
 
 <h3>Replacing board components by modules</h3>
 <table class="compact">
@@ -615,7 +425,7 @@ in Maker Settings if all six SD lines are connected.</p>
       <td>Supply with 3.3 V. Many modules contain a charging circuit for a rechargeable LIR2032; with a non-rechargeable CR2032 remove the charging diode or resistor as described for the module.</td></tr>
   <tr><td>LED1, LED2, J5</td><td>RGB LED of the development board, or a WS2812 strip</td>
       <td>Up to 16 LEDs in one chain. A 5 V WS2812 needs a valid high level: feed the first LED through a diode or use a level shifter.</td></tr>
-  <tr><td>JP1</td><td>–</td><td>Leave GPIO 47 open (or connect it to GND) so that the device starts in MakerMode.</td></tr>
+  <tr><td>JP1</td><td>–</td><td>Leave GPIO 47 open (or connect it to GND) so that the device starts in maker mode.</td></tr>
   <tr><td>J4</td><td>Any 4-pin connector or soldered cable</td><td>GND, tester RX, tester TX are required; 19 V is only needed if the board is powered from the tester.</td></tr>
   </tbody>
 </table>
@@ -658,110 +468,76 @@ tester's TX line: about 5 V).</div>
   </tbody>
 </table>
 <p>The pins in these tables are the firmware defaults and match the original board – using them means you only
-have to activate the configuration in Maker Settings. Any other free, output-capable GPIO can be used (see
+have to activate the configuration on the Hardware page. Any other free, output-capable GPIO can be used (see
 <a href="#ref:Pins and wiring rules">Pins and wiring rules</a>).</p>
 
 <h3>Commissioning</h3>
 <ol class="steps">
   <li><b>Check the wiring</b> without power: no short circuit between 5 V, 3.3 V and GND; no 5 V line on an ESP32 pin.</li>
   <li><b>Power up without SD card and tester.</b> Check 3.3 V and 5 V (on the original board at TP2 and TP1, see <a href="#ref:Test points">Test points</a>).</li>
-  <li><b>Install the firmware</b> over USB (<a href="#ref:Installing the firmware">Installing the firmware</a>). The device starts in MakerMode with an inactive configuration.</li>
-  <li><b>Enter the pins</b> in Maker Settings, first <i>without</i> ConfigAktive, and save. Then tick ConfigAktive and save again.</li>
+  <li><b>Install the firmware</b> over USB (<a href="#ref:Installing or upgrading the firmware">Installing or upgrading the firmware</a>). The device starts in maker mode with an inactive configuration.</li>
+  <li><b>Enter the pins</b> on the Hardware page, first <i>without</i> Configuration active, and save. Then tick Configuration active and save again.</li>
   <li><b>SD card:</b> insert a FAT32 card and open <span class="ui">Administration → SD card</span>. "SD card ready" and the free space must be shown; <code>ebc_a20.db</code> is created.</li>
   <li><b>Tester:</b> select the model in <span class="ui">Settings → EBC tester</span>, switch the tester on and click <span class="ui">Connect</span> in the Manual tab. The RX indicator turns green and the message counter increases.</li>
-  <li><b>Real-time clock</b> (if fitted): enable it in Maker Settings, connect the device to Wi-Fi with Internet access and check the debug log for RTC messages and the clock in the header. Then disconnect the power for a minute – after the restart the time must still be correct.</li>
+  <li><b>Real-time clock</b> (if fitted): enable it on the Hardware page, connect the device to Wi-Fi with Internet access and check the debug log for RTC messages and the clock in the header. Then disconnect the power for a minute – after the restart the time must still be correct.</li>
   <li><b>LEDs:</b> set the LED count in <span class="ui">Settings → LEDs</span>; the tester-mode LED must turn green when the tester is connected.</li>
   <li><b>First test</b> with a low current (for example a short D-CC discharge at 0.5 A) and check the recorded run in Measurements.</li>
 </ol>
 </only>
 
+
+
 <h2 class="chapter">Firmware installation<only maker> and build</only></h2>
-<h3>Installing a release</h3>
-<p>Each GitHub release contains <code>EBCTester-&lt;version&gt;-full-install.bin</code> with bootloader, partition
-table and application. Flash it at address <code>0x0</code> with esptool (see <only factory>below</only><only maker><a href="#ref:Installing the firmware">Installing the firmware</a></only>).
-Updates are normally installed over Wi-Fi; a USB installation is only needed for the first installation, after a
-change of the partition table or for recovery.</p>
-<only factory><pre>esptool.py --chip esp32s3 --port COM5 write_flash 0x0 EBCTester-2.0.0-full-install.bin</pre>
-<p>Writing the full image does not erase the settings memory. To start like a new device afterwards, use the
-device reset or the USB erase described in <a href="#ref:Troubleshooting">Troubleshooting</a>.</p></only>
-
-<only maker>
-<h3>Building from source</h3>
-<p>Requirements: VS Code with the ESP-IDF extension, ESP-IDF 6.0.1, Git and an Internet connection for the first
-build (managed components and the SQLite source are downloaded and hash-checked).</p>
-<pre>git clone --recurse-submodules https://github.com/Gemelon/EBCTester.git
-# existing checkout:
-git submodule update --init --recursive</pre>
-<ol class="steps">
-  <li>Open the project in VS Code and select the ESP-IDF environment and target <code>esp32s3</code>.</li>
-  <li>Review the defaults in menuconfig (see below).</li>
-  <li>Build with <span class="ui">ESP-IDF: Build your project</span>.</li>
-  <li>For the first installation, flash bootloader, partition table and application over USB.</li>
-</ol>
-<p>A ZIP download of the repository does not contain the submodules. Do not run
-<code>git submodule update --remote</code> without reviewing the changes – the main repository records the tested
-versions. <code>sdkconfig.defaults</code> provides portable defaults; an existing local <code>sdkconfig</code> takes
-priority. Size optimisation (<code>-Os</code>) is the default.</p>
-
-<h3>Build configuration (menuconfig)</h3>
-<p>Since firmware 1.99.3 the following options only define the <b>defaults of a new configuration</b>. After the
-first start, the firmware uses the values stored in NVS. Changing an option therefore has no effect on a device
-that already has a valid configuration – reset the device configuration to apply new defaults.</p>
-<table class="compact">
-  <thead><tr><th>Menu</th><th>Option (sdkconfig)</th><th>Default</th></tr></thead>
+<h3>Release files</h3>
+<p>Every GitHub release <code>v&lt;version&gt;</code> contains:</p>
+<table>
+  <thead><tr><th>File</th><th>Use</th></tr></thead>
   <tbody>
-  <tr><td>EBCTester → EBC battery tester UARTs</td><td>Tester / dongle UART TX, RX, baud (<code>CONFIG_EBC_TESTER_UART_*</code>, <code>CONFIG_EBC_DONGLE_UART_*</code>)</td><td>see <a href="#ref:Firmware defaults">Firmware defaults</a></td></tr>
-  <tr><td>EBCTester → Battery test control</td><td>Averaging length (<code>CONFIG_TEST_CONTROL_AVERAGING_LENGTH</code>)</td><td>20</td></tr>
-  <tr><td>EBCTester → Battery test store</td><td>Device ID; max. pending samples (build option only)</td><td>EBC-A20; 3000</td></tr>
-  <tr><td>EBCTester → Home Assistant MQTT</td><td>Initial MQTT state (<code>CONFIG_EBCTESTER_HA_MQTT_ENABLE</code>)</td><td>off</td></tr>
-  <tr><td>SD Card Manager</td><td>Bus mode, frequencies, pins, card detect, mount point</td><td>see <a href="#ref:Firmware defaults">Firmware defaults</a></td></tr>
-  <tr><td>OTA Suite network</td><td>AP SSID prefix (build option only), AP password (empty = random), SNTP server</td><td>BatteryTester, ebctester, pool.ntp.org</td></tr>
-  <tr><td>OTA Suite web interface</td><td>Initial web password, settings confirmation, SD languages, primary tabs, tab order</td><td>ebctester, on, on</td></tr>
-  <tr><td>OTA Suite update checks</td><td>Firmware manifest URL</td><td>release channel</td></tr>
-  <tr><td>OTA Suite firmware updates</td><td>Allow unencrypted HTTP OTA</td><td>off</td></tr>
-  <tr><td>OTA Suite status LED</td><td>Enable WS2812 LED, GPIO</td><td>on, 48</td></tr>
-  <tr><td>EBCTester → DS3231 real-time clock</td><td>INT, SDA, SCL GPIO (<code>CONFIG_EBCTESTER_RTC_INT_GPIO</code>, <code>…_I2C_SDA_GPIO</code>, <code>…_I2C_SCL_GPIO</code>)</td><td>14, 15, 16</td></tr>
+  <tr><td class="k"><code>EBCTester-&lt;version&gt;-full-install.bin</code></td><td>Complete image (bootloader, partition table, update data, application) for USB installation at address <code>0x0</code>.</td></tr>
+  <tr><td class="k"><code>EBCTester-&lt;version&gt;.bin</code></td><td>Update file for the Update page (online or "Install from file").</td></tr>
+  <tr><td class="k"><code>EBCTester.json</code></td><td>Update file read by the devices (version, size, SHA256, release notes, update generation).</td></tr>
   </tbody>
 </table>
-
+<p>The web flasher (<code>https://gemelon.github.io/EBCTester/</code>) always installs the latest release. It writes
+bootloader, partition table, update data and application separately, so a V3 device keeps its settings when
+<span class="ui">Erase device</span> is not ticked.</p>
 <h3>Partition table</h3>
 <table class="compact">
-  <thead><tr><th>Name</th><th>Type</th><th>Offset</th><th>Size</th><th>Use</th></tr></thead>
+  <thead><tr><th>Name</th><th>Offset</th><th>Size</th><th>Use</th></tr></thead>
   <tbody>
-  <tr><td>nvs</td><td>data/nvs</td><td>0x9000</td><td>24 KB</td><td>Settings (device configuration, Wi-Fi, model, plan, battery …)</td></tr>
-  <tr><td>otadata</td><td>data/ota</td><td>0xF000</td><td>8 KB</td><td>Active firmware slot</td></tr>
-  <tr><td>phy_init</td><td>data/phy</td><td>0x11000</td><td>4 KB</td><td>RF calibration</td></tr>
-  <tr><td>ota_0 / ota_1</td><td>app</td><td>0x20000 / 0x590000</td><td>2 × 5.4 MB</td><td>Two firmware slots for safe updates</td></tr>
-  <tr><td>storage</td><td>data</td><td>0xB00000</td><td>5 MB</td><td>Reserved, currently unused</td></tr>
+  <tr><td>nvs</td><td>0x9000</td><td>24 KB</td><td>Settings</td></tr>
+  <tr><td>otadata</td><td>0xF000</td><td>8 KB</td><td>Selection of the active app slot</td></tr>
+  <tr><td>phy_init</td><td>0x11000</td><td>4 KB</td><td>Radio calibration</td></tr>
+  <tr><td>ota_0 / ota_1</td><td>0x20000 / 0x420000</td><td>4 MB each</td><td>Two application slots for updates</td></tr>
+  <tr><td>storage</td><td>0x820000</td><td>about 7.9 MB</td><td>Internal memory (LittleFS), mounted at <code>/flash</code></td></tr>
   </tbody>
 </table>
-<p>A changed partition table cannot be installed over the air; it requires flashing over USB. Back up settings and
-data before repartitioning.</p>
-
-<h3>Status LEDs</h3>
-<p>The firmware drives a chain of 1–16 WS2812 RGB LEDs (GRB) on the configured GPIO; on the original board LED1 and
-LED2, extendable through J5. The LED task updates every 50 ms; brightness is kept low (normal colours at about
-24/255). The function group of each LED is stored in the NVS namespace <code>leds</code>.</p>
-<table class="compact">
-  <thead><tr><th>Function group</th><th>Input</th><th>Colours</th></tr></thead>
-  <tbody>
-  <tr><td>Tester mode</td><td>Connection, manual operation, automatic plan</td><td>off / green / blue / orange</td></tr>
-  <tr><td>Message frame status</td><td>Counter of valid frames, age of the last valid and invalid frame, model check</td><td>off after 5 s silence; dim green; one 100 ms bright-green flash per valid frame (100 ms pause between flashes); orange on invalid frames or model errors</td></tr>
-  <tr><td>Off</td><td>–</td><td>off</td></tr>
-  </tbody>
-</table>
-<table class="compact">
-  <thead><tr><th>Update state (LEDs with OTA override)</th><th>LED</th></tr></thead>
-  <tbody>
-  <tr><td>Firmware download</td><td>Blue pulse (2 seconds)</td></tr>
-  <tr><td>Verification</td><td>Yellow pulse (may be brief)</td></tr>
-  <tr><td>Waiting for restart</td><td>Solid green</td></tr>
-  <tr><td>Update failed</td><td>Red blink (0.5 s on/off) until a new attempt or restart</td></tr>
-  <tr><td>Configuration inactive or LED disabled</td><td>All LEDs off</td></tr>
-  </tbody>
-</table>
+<p>The layout differs from version 2. Therefore version 3 can only be installed over USB with the flash erased
+first.</p>
+<only maker>
+<h3>Building from source</h3>
+<p>Requirements: ESP-IDF 6.0.1 and Git. The engine is a Git submodule:</p>
+<pre>git clone --recurse-submodules https://github.com/Gemelon/EBCTester.git
+cd EBCTester
+idf.py build
+idf.py -p COM5 erase-flash      # first installation of V3 only
+idf.py -p COM5 flash monitor</pre>
+<p>Configuration comes from the board file <code>external/esp32-engine/boards/ebctester/sdkconfig.defaults</code>
+(chip, flash, PSRAM, partition table, SD card, LED and RTC pins) and the project's <code>sdkconfig.defaults</code>
+(device name, default passwords, UART pins, update URL, skin, maker mode). Change settings with
+<code>idf.py menuconfig</code>. A local build with changes counts the patch version automatically. How the engine
+is used in a project, how boards are defined and how releases are published is described in the
+<i>ESP32 Engine Programming Manual</i>, chapters "Creating a project", "Boards" and "Releasing firmware".</p>
+</only>
 
 <h2 class="chapter">Communication with the tester</h2>
+<only factory>
+<h3>Tester interface</h3>
+<p>UART1 is connected to the tester with 9600 baud, 8 data bits, odd parity and 1 stop bit (8O1) at 5 V TTL level.
+Every status frame is checked (frame markers, XOR checksum, model identifier) before its data is used. The tester
+sends about one status frame per second.</p>
+</only>
+<only maker>
 <h3>Serial interface</h3>
 <p>UART1 is connected to the tester with 9600 baud, 8 data bits, odd parity, 1 stop bit (8O1) at 5 V TTL level.
 Frames start with <code>0xFA</code> and end with <code>0xF8</code>. Status frames are 19 bytes long. An XOR checksum
@@ -800,162 +576,100 @@ is sent and automatic reconnection is suppressed.</p>
   </tbody>
 </table>
 </only>
-<only factory>
-<h3>Tester interface</h3>
-<p>UART1 is connected to the tester with 9600 baud, 8 data bits, odd parity and 1 stop bit (8O1) at 5 V TTL level.
-Every status frame is checked (frame markers, XOR checksum, model identifier) before its data is used.</p>
-</only>
 
 <h2 class="chapter">Data storage</h2>
 <h3>SQLite database on the SD card</h3>
-<p>The database file is <code>/sdcard/ebc_a20.db</code>. It is created when a card is mounted; if the device starts
-without a card, it is created as soon as one is inserted. The card is never formatted and an existing database is
-never deleted. A file without a valid SQLite header is preserved under the name
-<code>ebc_a20.db.invalid-XXXXXXXX</code> before a new database is created.</p>
+<p>All data is stored in <code>ebc_a20.db</code> in the root folder of the FAT32 SD card (schema version 3). The
+database is opened when the card is mounted and closed when the card is removed; it is never formatted or deleted
+automatically. A file without a valid SQLite header is kept as <code>ebc_a20.db.invalid-…</code> and a new database
+is created.</p>
 <table class="compact">
-  <thead><tr><th>Table</th><th>Content</th></tr></thead>
+  <thead><tr><th>Table</th><th>Contents</th></tr></thead>
   <tbody>
-  <tr><td>ebc_battery</td><td>Batteries (label, manufacturer, serial number, date, nominal capacity, notes)</td></tr>
-  <tr><td>ebc_test_plan / ebc_test_plan_step</td><td>Saved test plans and their steps</td></tr>
-  <tr><td>ebc_test_run</td><td>Test runs (battery, plan, start/end, status, current step, cycle, firmware, notes, display name)</td></tr>
-  <tr><td>ebc_run_segment</td><td>Segments of a run (mode, step, cycle, set-points)</td></tr>
-  <tr><td>ebc_measurement</td><td>Measurements (time UTC and uptime, current, voltage, capacity …)</td></tr>
-  <tr><td>ebc_resistance_result</td><td>Three DCIR results per test (times, U1/I1, U2/I2, mΩ, validity)</td></tr>
+  <tr><td>ebc_battery</td><td>Batteries: label, manufacturer, nominal capacity, serial number, manufacture date, notes</td></tr>
+  <tr><td>ebc_test_plan, ebc_test_plan_step</td><td>Saved test plans with up to 10 steps</td></tr>
+  <tr><td>ebc_test_run</td><td>One row per test run: battery, plan, start, end, status, firmware version, name</td></tr>
+  <tr><td>ebc_run_segment</td><td>Segments of a run with step, cycle and set-points</td></tr>
+  <tr><td>ebc_measurement</td><td>Averaged measurements: UTC time, uptime, mode, current, voltage, capacity</td></tr>
+  <tr><td>ebc_resistance_result</td><td>Three results per internal-resistance test</td></tr>
   <only maker><tr><td>ebc_schema_metadata, ebc_sync_state</td><td>Schema version; MariaDB synchronisation progress</td></tr></only>
   </tbody>
 </table>
-<only maker>
-<p>The views <code>ebc_measurement_view</code> and <code>ebc_resistance_result_view</code> make evaluation easier.
-SQLite runs with <code>synchronous=FULL</code>, real <code>fsync()</code>, foreign keys and an integrity check at
-start-up.</p>
-<table class="compact">
-  <thead><tr><th>Schema</th><th>Firmware</th><th>Change</th></tr></thead>
-  <tbody>
-  <tr><td>1</td><td>–</td><td>Base tables (corresponds to MariaDB migrations 001–005)</td></tr>
-  <tr><td>2</td><td>DCIR support</td><td>Table ebc_resistance_result</td></tr>
-  <tr><td>3</td><td>1.4.67 and later</td><td>Column display_name for custom run names</td></tr>
-  </tbody>
-</table>
-<p>Migrations run automatically in a transaction at the first start with a card. Older firmware refuses a newer
-schema: keep a database backup before an update if you might need to downgrade.</p>
-</only>
-<p>Time stamps are stored in UTC and require a synchronised clock (SNTP or an enabled, valid DS3231). Without it, the device uptime is
-recorded instead; no calendar time is invented.</p>
-
+<p>Databases of version 2 are used without change. Older schema versions are migrated automatically on the first
+mount. Firmware that only knows an older schema refuses a newer database – keep a backup before installing older
+firmware.</p>
+<p>The SQLite integrity check runs only on request (<span class="ui">Settings → SD database</span>), because on a large
+database it holds the SD card for minutes.</p>
 <h3>MariaDB backup database</h3>
-<p>The MariaDB synchroniser copies plans, steps, batteries, runs, segments, measurements and DCIR results to an
-existing MariaDB schema (for example <code>ebc_a20</code>). Progress is tracked per run; only new data is sent<only maker>
-in batches of 200 rows with <code>INSERT IGNORE</code></only>.</p>
-<ul>
-  <li>The base schema (migrations 001–005) must exist on the server. The repository contains migration <code>sql/006_resistance_results_mariadb.sql</code> for DCIR results, not a complete initial schema.</li>
-  <only maker><li>The user needs a <code>mysql_native_password</code> account with SELECT/INSERT/UPDATE on <code>ebc_test_plan</code>, <code>ebc_battery</code>, <code>ebc_test_run</code>, additionally DELETE on <code>ebc_test_plan_step</code>, and INSERT on <code>ebc_run_segment</code> and <code>ebc_measurement</code>, plus rights on the DCIR result table.</li></only>
-  <li>The connection is plain TCP without TLS.</li>
-</ul>
-<only maker><pre>SELECT battery_label, test_started_at_utc, requested_seconds,
-       actual_seconds, resistance_mohm, valid, error
-FROM ebc_resistance_result_view
-ORDER BY test_started_at_utc DESC, run_id, result_number;</pre></only>
+<p>The backup uses the schema <code>ebc_a20</code> with the same tables. Progress is tracked per run; only new
+segments and measurements are sent (in batches of 200), so repeated or interrupted transfers never create
+duplicates. The device user needs only the rights to read and write these tables (listed in
+<code>docs/TECHNICAL_REFERENCE.md</code>); creating the tables needs a separate administrator account once.</p>
+<h3>Internal memory</h3>
+<p>The internal memory (LittleFS, about 7.9 MB) holds the run state of EBCTester under <code>/flash/state</code>.
+Language files and skins can also be stored there; files on the SD card take precedence.</p>
 
 <h2 class="chapter">Interfaces</h2>
 <h3>HTTP API</h3>
-<p>The web interface uses a JSON API that can also be used by your own scripts. With browser login enabled, all
-endpoints require a login session (cookie); POST requests additionally require the CSRF token from
-<code>GET /api/status</code> in the header <code>X-CSRF-Token</code>. Saving settings also requires
-<code>X-Admin-Password</code> when the password confirmation is enabled.</p>
+<p>The web interface uses a JSON API on port 80. All routes except login and session require a valid session
+cookie; every request other than GET needs the header <code>X-Requested-With: eng-web</code>. Errors are returned as
+<code>{"error": "…"}</code>.</p>
 <table class="compact">
-  <thead><tr><th style="width:36%">Endpoint</th><th>Method</th><th>Purpose</th></tr></thead>
+  <thead><tr><th>Route</th><th>Purpose</th></tr></thead>
   <tbody>
-  <tr><td>/api/auth/login, /api/auth/logout</td><td>POST</td><td>Login (JSON user name/password, header <code>X-Web-Login: 1</code>) and logout</td></tr>
-  <tr><td>/api/status</td><td>GET</td><td>Device, network and update status, CSRF token, <code>configActive</code>, <code>firmwareMode</code> (<code>factory</code>/<code>maker</code>), tabs, <code>clockEnabled</code> and <code>clockUtc</code> (UTC seconds, 0 = no valid time)</td></tr>
-  <tr><td>/api/tester/status</td><td>GET</td><td>Live values, connection, model and limits, plan, recorder</td></tr>
-  <tr><td>/api/tester/command</td><td>POST</td><td>connect, disconnect, stop, auto_connect, charge, discharge_cc, discharge_cp</td></tr>
-  <tr><td>/api/tester/plan, /api/tester/plan/action</td><td>POST</td><td>Save plan; start, abort, reset, load_db, save_db</td></tr>
-  <tr><td>/api/db/runs, /api/db/run?id=, /api/db/measurements?id=&amp;max=</td><td>GET</td><td>Run catalogue, run details and segments, measurement series</td></tr>
-  <only maker>
-  <tr><td>/api/auth/settings</td><td>POST</td><td>Login settings: <code>sessionDays</code> (1/7), <code>loginEnabled</code>, optional new password</td></tr>
-  <tr><td>/api/tester/settings, /api/tester/catalog</td><td>GET</td><td>Manual values, battery, plan; saved batteries and plans</td></tr>
-  <tr><td>/api/tester/battery, /api/tester/model</td><td>POST</td><td>Battery actions; tester model selection</td></tr>
-  <tr><td>/api/tester/resistance(/history)</td><td>GET/POST</td><td>DCIR configuration, status, start/abort; history</td></tr>
-  <tr><td>/api/test-runs(/rename|/delete)</td><td>GET/POST</td><td>Test-run management</td></tr>
-  <tr><td>/api/maker/config</td><td>GET/POST</td><td>Maker Settings (MakerMode only, otherwise HTTP 403). GET returns the field list with ranges; passwords only as <code>configured</code>. POST: <code>{"active":bool,"tester":{…},"ota":{…},"sd":{…},"rtc":{…}}</code>, restarts the device</td></tr>
-  <tr><td>/api/leds/settings</td><td>GET/POST</td><td>LED count (1–16) and per-LED <code>group</code> (<code>off</code>, <code>tester</code>, <code>frames</code>) with <code>ota</code> override; applied immediately</td></tr>
-  <tr><td>/api/config/reset</td><td>POST</td><td>Device reset: <code>{"scope":"config"|"all","confirm":true}</code>, restarts the device; HTTP 409 while a test or update is running</td></tr>
-  <tr><td>/api/mariadb/…, /api/mqtt/…, /api/debug/…</td><td>GET/POST</td><td>Status and settings of the optional services</td></tr>
-  <tr><td>/api/sd/…, /api/updates/check, /api/ota</td><td>GET/POST</td><td>SD card file operations; update check and installation</td></tr>
-  </only>
+  <tr><td><code>GET /api/tester/status</code></td><td>Live values, connection, mode, plan and recording state</td></tr>
+  <tr><td><code>POST /api/tester/command</code></td><td><code>connect</code>, <code>disconnect</code>, <code>stop</code>, <code>charge</code>, <code>discharge_cc</code>, <code>discharge_cp</code></td></tr>
+  <tr><td><code>POST /api/tester/plan</code>, <code>/plan/action</code></td><td>Set the plan; start, abort, reset, load, save</td></tr>
+  <tr><td><code>GET/POST /api/tester/resistance</code></td><td>Internal-resistance parameters, status, start, abort</td></tr>
+  <tr><td><code>GET /api/db/runs</code>, <code>/api/db/run?id=</code></td><td>Run list; one run with segments</td></tr>
+  <tr><td><code>GET /api/db/measurements?id=&amp;max=</code></td><td>Measurement series <code>[segment, uptimeMs, epochMs, I, U, Ah]</code></td></tr>
+  <tr><td><code>GET /api/test-runs</code></td><td>Filtered, paged run list (Test runs page)</td></tr>
   </tbody>
 </table>
-<only maker><p><code>GET /api/db/measurements</code> returns points <code>[segment, uptimeMs, epochMs, I, U, Ah]</code>,
-reduced to <code>max</code> points (200–6000).</p></only>
-
+<p>The complete list is in <code>docs/TECHNICAL_REFERENCE.md</code>; the general routes of the engine (session,
+settings, status, files, update) are described in the <i>ESP32 Engine Programming Manual</i>, chapter "Web".</p>
 <h3>Home Assistant MQTT topics</h3>
-<p>On connection the device publishes a retained discovery document to
-<code>homeassistant/device/ebctester_&lt;MAC&gt;/config</code>, its availability (<code>online</code> /
-<code>offline</code> as Last Will) to <code>&lt;prefix&gt;/availability</code>, and every recorded measurement
-(voltage, current, capacity) as a non-retained QoS 0 message to <code>&lt;prefix&gt;/state</code>. Mode, plan status
-and battery entities are already announced but do not yet receive values. Commands are accepted on
-<code>&lt;prefix&gt;/command</code> as a JSON object:</p>
-<pre>{"command":"start_plan"}        (only if remote start is allowed)
-{"command":"stop"}
-{"command":"abort"}
-{"command":"select_plan","name":"Plan name"}
-{"command":"select_battery","name":"Battery label"}</pre>
-<p>MQTT cannot set free set-points or create database entries. Invalid commands are ignored. Failed connections are
-retried with increasing intervals from 1 to 60 seconds.</p>
+<table class="compact">
+  <thead><tr><th>Topic</th><th>Contents</th></tr></thead>
+  <tbody>
+  <tr><td><code>homeassistant/device/ebctester_&lt;MAC&gt;/config</code></td><td>Discovery document (retained); sent again when Home Assistant reports <code>online</code></td></tr>
+  <tr><td><code>&lt;prefix&gt;/availability</code></td><td><code>online</code> / <code>offline</code> (retained, last will)</td></tr>
+  <tr><td><code>&lt;prefix&gt;/state</code></td><td>JSON with voltage, current, capacity and further values; published with every stored measurement</td></tr>
+  <tr><td><code>&lt;prefix&gt;/command</code></td><td><code>{"command":"start_plan"}</code>, <code>stop</code>, <code>abort</code>, <code>select_plan</code> + <code>name</code>, <code>select_battery</code> + <code>name</code></td></tr>
+  </tbody>
+</table>
+<p>The default prefix is <code>ebctester</code>. <code>start_plan</code> is ignored unless remote start is allowed.
+Invalid commands are ignored.</p>
 
-<only maker>
-<h2 class="chapter">Firmware updates and publishing</h2>
-<h3>Update procedure</h3>
-<ul>
-  <li>The device downloads only the manifest <code>firmware.json</code> (after Wi-Fi connects, every six hours, when the UI is opened). HTTPS checks wait for a synchronised clock. Inactive Maker devices do not check.</li>
-  <li>Versions must be strictly numeric <code>major.minor.patch</code> and newer than the installed one.</li>
-  <li>Manifest and image must be delivered directly (HTTP 200, no redirects). HTTPS validates certificate chain, host name and dates. HTTP is only possible with the explicit option for a trusted test network.</li>
-  <li>The image is streamed into the inactive slot; exact size and SHA-256 are checked before it is selected for booting. Project name and target must match.</li>
-  <li>After restart the new firmware must run for 10 seconds; an earlier reset or crash rolls back to the previous version.</li>
-</ul>
-<h3>Manifest format</h3>
-<pre>{
-  "project": "EBCTester",
-  "target": "esp32s3",
-  "version": "2.0.1",
-  "url": "https://updates.example.org/BatteryTester/EBCTester-2.0.1.bin",
-  "size": 2825440,
-  "sha256": "&lt;64 lower-case hex digits&gt;",
-  "notes": "Release notes"
-}</pre>
-<p>All seven fields are mandatory; the manifest must be smaller than 2048 bytes, notes at most 512 bytes. The image
-URL must be in the same directory as the manifest and named <code>&lt;project&gt;-&lt;version&gt;.bin</code>.</p>
-<h3>Publishing your own builds</h3>
-<p>Publishing is disabled in a fresh checkout. It is enabled with a local, Git-ignored file
-<code>CMakeUserConfig.cmake</code> (see README). A successful build then creates the immutable versioned image, a
-compatibility copy and finally the manifest, optionally uploaded by SFTP. A published version is never overwritten
-with different content – increase the version first. Always distribute the license directory together with the
-firmware.</p>
-</only>
+<h2 class="chapter">Firmware updates</h2>
+<p>The device reads the update file <code>https://ebctester.gemelon.de/EBCTester.json</code>. Version 2 devices read
+<code>firmware.json</code> and therefore never see version 3. A new version is installed only after a confirmation;
+its size and SHA256 checksum are verified before the device switches to it. The new firmware is confirmed only after
+a stable start; otherwise the previous firmware starts again.</p>
+<p><b>Update generations:</b> versions that need the same partition table and bootloader belong to one generation
+(version 3: generation 1). Within a generation, versions are installed by update. A version of a later generation is
+only announced on the Update page, with a link to the web flasher for a complete installation over USB.</p>
+<p>An update is refused while a test or recording runs. Releases are published only by the GitHub build service;
+existing versions are never replaced.<only maker> The publishing procedure is described in the
+<i>ESP32 Engine Programming Manual</i>, chapter "Releasing firmware".</only></p>
 
 <h2 class="chapter">Security and limitations</h2>
 <h3>Security</h3>
 <ul>
-  <li><b>Login:</b> user <code>admin</code> with the login password (initially <code>ebctester</code>). The password, the session duration and the login switch are stored in the device configuration<only maker> (<code>ebc_cfg</code>)</only>. Sessions use a random 256-bit cookie (<code>HttpOnly</code>, <code>SameSite=Lax</code>), last exactly 1 or 7 days and are held in RAM (a restart ends them). At most 8 sessions at a time; failed logins are delayed by one second.</li>
-  <li><b>Settings protection:</b> all changing requests require a CSRF token; settings additionally require the current login password, independent of whether browser login is enabled. Password or login-policy changes invalidate all sessions.</li>
-  <li><b>Access point:</b> <only factory>the access-point password is defined by the firmware and cannot be changed in the browser on a Factory device. Keep the access point in a trusted environment and connect the device to your own Wi-Fi.</only><only maker>set a personal access-point password in Maker Settings; the firmware default is the same on every device.</only></li>
-  <li><b>Transport:</b> the web interface, MQTT and MariaDB are unencrypted. Use only trusted networks, never forward port 80 to the Internet.</li>
-  <li><b>Storage:</b> NVS and flash are not encrypted by default; protect physical access and the USB port (the start-up log shows a generated access-point password). Change the shared initial login password <code>ebctester</code> on first use.</li>
-  <li><b>Firmware:</b> SHA-256 protects against corruption, not against deliberate replacement. Secure Boot, signed images and flash encryption are separate deployment decisions.</li>
+  <li><b>Login:</b> one admin password (initially <code>ebctester</code>), session cookie valid for 168 hours by default. Changing the password ends all sessions.</li>
+  <li><b>Access point:</b> protected with the access-point password (initially <code>ebctester</code>), changeable in Settings → Network.</li>
+  <li><b>Transport:</b> the web interface, MQTT and MariaDB use unencrypted connections. Use them only in a trusted network; never expose the device to the Internet.</li>
+  <li><b>Storage:</b> passwords are stored in the NVS area of the flash in plain text; flash encryption is not enabled. Protect physical access to the device.</li>
+  <li><b>Updates:</b> downloaded over HTTPS and checked by size and SHA256 – this is not a signature. Secure Boot is not enabled.</li>
 </ul>
-<h3>Known limitations (firmware 2.0.0)</h3>
+<h3>Known limitations (firmware 3.0)</h3>
 <ul>
-  <li>The UART2 bridge for the manufacturer's PC software is not implemented.</li>
-  <li>The real-time clock is implemented; long-term tests of the backup cell on the original board are still pending.</li>
-  <li>The INT output of the DS3231 is reserved; alarms and deep-sleep wake-up are not implemented.</li>
-  <li>Only EBC-A20, EBC-A40L and EBC-A50L can be controlled; physical tests with the A50L are pending.</li>
-  <li>No battery-chemistry profiles and no temperature measurement.</li>
-  <li>MQTT publishes measurements only; status entities do not yet receive values.</li>
-  <li>A forgotten login password can only be reset by erasing the settings memory over USB.</li>
+  <li>Language files of version 2 cannot be used.</li>
+  <li>Only EBC-A20, EBC-A40L and EBC-A50L can be controlled; the 10 mA resolution has not been verified on a real A50L.</li>
+  <li>The PC dongle bridge has not yet been verified with a physical dongle and the manufacturer's software.</li>
+  <li>Temperature is not measured; internal-resistance results are reported with temperature unknown.</li>
 </ul>
 <h3>License</h3>
-<p>Copyright 2026 Thomas Stoll. EBCTester, OTA Suite and SD Card Manager are licensed under the Apache License 2.0 –
-commercial use, modification and sale are permitted under its terms; its warranty and liability disclaimers apply.
-Third-party components keep their own licenses: Bootstrap 5.3.3 and Chart.js 4.4.9 (MIT), SQLite (public domain),
-ESP-IDF (Apache 2.0) and others, listed in <code>THIRD_PARTY_NOTICES.md</code>. EBCTester is an independent project
-and not an official ZKETECH product; product names are trademarks of their respective owners.</p>
+<p>EBCTester and ESP32 Engine: © 2026 Thomas Stoll, Apache License 2.0. Third-party components (Chart.js, SQLite,
+ESP-IDF and others) keep their own licenses; see <code>THIRD_PARTY_NOTICES.md</code> in the repository. EBCTester is
+an independent hobby project and not a product of, or supported by, ZKETECH.</p>

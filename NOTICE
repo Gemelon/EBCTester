@@ -8,6 +8,6 @@ EBCTester is an independent project, not an official ZKE product.
 Third-party components and assets retain their own copyrights and licenses.
 Their license texts and attribution notices are listed in
 THIRD_PARTY_NOTICES.md and at the end of README.md.
-The ota-suite and sd-card-manager packages have their own NOTICE files.
+ESP32 Engine (external/esp32-engine) has its own LICENSE and notices.
 
 This NOTICE is informational and does not add conditions to Apache-2.0.

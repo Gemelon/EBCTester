@@ -5,6 +5,16 @@
 
 ## Unreleased
 
+- Maker mode enabled in the release build (`CONFIG_ENG_MAKER_MODE=y`):
+  GPIO 47 selects factory or maker on the first start; maker devices enter
+  their pins on Administration → Hardware.
+- Documentation switched to V3: README (upgrade from V2 only by USB or web
+  flasher), architecture, technical reference. The V2 technical reference and
+  the V2 manuals are kept as `docs/TECHNICAL_REFERENCE_V2.md` and
+  `docs/EBCTester_V2_Manual_*.pdf`; the V3 manuals are being rewritten.
+- Removed the V2 language files in `sd_card/languages/` and the one-time
+  branch migration script `tools/migrate_to_v3.ps1`.
+
 ## [3.0.6] - 2026-12-09
 
 First published version of the new firmware line built on

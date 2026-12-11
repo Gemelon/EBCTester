@@ -1,136 +1,45 @@
 <!-- SPDX-FileCopyrightText: 2026 Thomas Stoll
      SPDX-License-Identifier: Apache-2.0 -->
-<only maker>
-<h2 class="chapter">Maker Settings reference</h2>
-<p>The <span class="ui">Maker Settings</span> tab exists only in MakerMode. On an inactive device it is the
-first tab; after activation it is found at the end of the Administration section. All values are stored on
-the device (see <a href="#ref:Configuration storage">Configuration storage</a>) and take effect after the
-restart that follows <span class="ui">Save and restart</span>.</p>
+<h2 class="chapter">Tester section</h2>
+<p>The <span class="ui">Tester</span> section contains everything for battery testing. It opens with the
+dashboard after login.</p>
+
+<h3>Dashboard</h3>
+<p>The <span class="ui">Dashboard</span> shows recorded test runs. All data comes from the database on the SD
+card, so the page also works on the access point without Internet.</p>
 <figure class="tall">
-  <img src="../images/manual/maker-settings.png" alt="Maker Settings">
-  <figcaption>Maker Settings with the pin assignment of the original board</figcaption>
-</figure>
-
-<h3>EBCTester</h3>
-<table>
-  <thead><tr><th>Field</th><th>Range</th><th>Meaning</th></tr></thead>
-  <tbody>
-  <tr><td class="k">Tester UART TX / RX GPIO</td><td>−1 … 48</td><td>Pins of UART1 to the tester (ESP32 point of view: TX sends to the tester). Required when active.</td></tr>
-  <tr><td class="k">Tester UART baud rate</td><td>1200 … 115200</td><td>The EBC testers use 9600 Bd (8 data bits, odd parity, 1 stop bit). Change only for special adapters.</td></tr>
-  <tr><td class="k">Dongle UART TX / RX GPIO, baud rate</td><td>−1 … 48 / 1200 … 115200</td><td>UART2 for the optional PC dongle bridge. Enable the bridge in Settings → EBC tester, save and restart. Two free pins are required when active.</td></tr>
-  <tr><td class="k">Frames per stored average</td><td>1 … 120</td><td>The tester sends about one status message per second. This many messages are averaged into one stored measurement (default 20, about one measurement every 20 s). A mode, step, cycle or set-point change always starts a new average.</td></tr>
-  <tr><td class="k">Device ID</td><td>text</td><td>Identifier stored with plans and test runs (default <code>EBC-A20</code>).</td></tr>
-  <tr><td class="k">Enable Home Assistant MQTT</td><td>on/off</td><td>Initial state of the MQTT client. The broker itself is configured under <span class="ui">Settings → Home Assistant MQTT</span>.</td></tr>
-  </tbody>
-</table>
-
-<h3>Network, OTA and web</h3>
-<table>
-  <thead><tr><th>Field</th><th>Range</th><th>Meaning</th></tr></thead>
-  <tbody>
-  <tr><td class="k">Access point password</td><td>8 … 63 characters</td><td>Password of the setup access point <code>BatteryTester-XXXXXX</code>. Leave empty to keep the current password.</td></tr>
-  <tr><td class="k">SNTP server</td><td>host name</td><td>Time server (default <code>pool.ntp.org</code>). The time is needed for date stamps and HTTPS update checks.</td></tr>
-  <tr><td class="k">Firmware manifest URL</td><td>HTTPS URL</td><td>Address of <code>firmware.json</code> that announces new firmware. Empty disables update checks. <code>http://</code> is accepted only when unencrypted updates are allowed.</td></tr>
-  <tr><td class="k">Allow unencrypted HTTP firmware updates</td><td>on/off</td><td>Only for a trusted test network. Default off.</td></tr>
-  <tr><td class="k">Enable status LED / Status LED GPIO</td><td>on/off, −1 … 48</td><td>Data pin of the WS2812 LED chain. The number of LEDs and their functions are set in <span class="ui">Settings → LEDs</span>.</td></tr>
-  <tr><td class="k">Web password</td><td>8 … 63 printable ASCII</td><td>Login password for user <code>admin</code>; the same password as in Login Settings. No spaces at the beginning or end. Leave empty to keep it.</td></tr>
-  <tr><td class="k">Confirm settings changes with password</td><td>on/off</td><td>When on (default), every settings change asks for the login password, also with browser login switched off.</td></tr>
-  <tr><td class="k">Load additional languages from SD</td><td>on/off</td><td>Allows UI translations from the <code>/languages</code> folder of the SD card.</td></tr>
-  <tr><td class="k">Primary tabs</td><td>tab ids</td><td>Tabs shown in the Battery tester section; all others appear under Administration. Default <code>dashboard,battery,manual,auto,resistance</code>.</td></tr>
-  <tr><td class="k">Tab order</td><td>tab ids</td><td>Display order; the first tab opens when the page loads. Unlisted tabs are appended. Tab ids: <code>dashboard</code>, <code>battery</code>, <code>manual</code>, <code>auto</code>, <code>resistance</code>, <code>overview</code>, <code>test-runs</code>, <code>sd-card</code>, <code>updates</code>, <code>settings</code>, <code>debug</code>, <code>maker-settings</code>.</td></tr>
-  </tbody>
-</table>
-
-<h3>SD card</h3>
-<table>
-  <thead><tr><th>Field</th><th>Range</th><th>Meaning</th></tr></thead>
-  <tbody>
-  <tr><td class="k">SD bus</td><td>4-bit SDMMC / SPI</td><td>Bus mode of the card socket. Only the pins of the selected bus are used.</td></tr>
-  <tr><td class="k">SDMMC / SPI frequency</td><td>400 … 20000 kHz</td><td>Bus clock, default 10 000 kHz. Reduce it for long wires.</td></tr>
-  <tr><td class="k">Card-detect GPIO</td><td>−1 … 48</td><td>Card-detect input. <code>−1</code> = no card-detect switch; the card is then assumed to be present regardless of polarity.</td></tr>
-  <tr><td class="k">Card detect active high (off: active low)</td><td>on / off</td><td>Off by default: a low input means a card is inserted, matching the original board. Enable for active-high wiring. Existing saved configurations retain active-high behavior after an upgrade; clear this checkbox for active-low wiring and set the actual detect GPIO. Saving restarts the device.</td></tr>
-  <tr><td class="k">SD mount point</td><td><code>/name</code></td><td>Mount point of the file system, default <code>/sdcard</code>. One level only.</td></tr>
-  <tr><td class="k">SDMMC CLK, CMD, D0 … D3 GPIO</td><td>−1 … 48</td><td>Pins for 4-bit SDMMC; all six are required with this bus.</td></tr>
-  <tr><td class="k">SPI MISO, MOSI, CS, CLK GPIO</td><td>−1 … 48</td><td>Pins for SPI; all four are required with this bus.</td></tr>
-  </tbody>
-</table>
-
-<h3>Real-time clock</h3>
-<table>
-  <thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
-  <tbody>
-  <tr><td class="k">Enable DS3231 RTC</td><td>off</td><td>Uses a DS3231 as offline time source. Takes effect after the restart and only with an active configuration. (FactoryMode always enables it with the pins of the original board.)</td></tr>
-  <tr><td class="k">RTC INT GPIO</td><td>14</td><td>INT/SQW output of the DS3231. Reserved as input only; alarms and wake-up are not used yet. <code>−1</code> if not connected.</td></tr>
-  <tr><td class="k">I2C SDA GPIO</td><td>15</td><td>I²C data line; required when the RTC is enabled.</td></tr>
-  <tr><td class="k">I2C SCL GPIO</td><td>16</td><td>I²C clock line; required when the RTC is enabled. The bus runs at 100 kHz and needs pull-ups to 3.3 V (on most DS3231 modules already fitted).</td></tr>
-  </tbody>
-</table>
-<p>At every start a valid RTC time is copied to the device clock before recording and the network services
-start. When NTP is reachable, it has priority: every successful synchronisation (at the latest every six hours)
-also writes the time to the RTC. Without NTP, the device clock is refreshed from the RTC every six hours. Both
-clocks run in UTC; the browser converts the time for display.</p>
-<p>An RTC that reports an invalid date or a stopped oscillator (for example after the backup cell was empty) is
-ignored until the next NTP synchronisation sets it again. A missing or faulty RTC is only reported in the log and
-never blocks the other functions. Without NTP and without a valid RTC, measurements are stored with the device
-uptime instead of a date.</p>
-
-<h3>Activation and validation</h3>
-<p>The checkbox <span class="ui">Configuration active (ConfigAktive)</span> decides whether the hardware is
-used after the restart. The following checks apply to every save; with ConfigAktive ticked the additional pin
-checks apply:</p>
-<table>
-  <thead><tr><th>Always</th><th>Additionally when active</th></tr></thead>
-  <tbody>
-  <tr><td>Passwords: AP password empty or 8–63 characters; web password 8–63 printable ASCII characters without leading/trailing spaces</td>
-      <td>Tester and dongle UART pins, the pins of the selected SD bus and – if enabled – the LED and RTC SDA/SCL pins are set</td></tr>
-  <tr><td>Every GPIO is −1 or a valid ESP32-S3 GPIO</td><td>Output pins are output-capable; RX pins, card detect and optional RTC INT may be input-only</td></tr>
-  <tr><td>Ranges of baud rates, averaging length, SD frequencies; device ID and SNTP server not empty; mount point of the form <code>/name</code>; tab lists contain only <code>a–z</code>, <code>0–9</code>, <code>-</code> and <code>,</code></td>
-      <td>No pin is assigned twice</td></tr>
-  <tr><td>Manifest URL empty, <code>https://</code> (or <code>http://</code> with HTTP allowed), without user name or fragment</td>
-      <td>No reserved pin: GPIO 19/20 (USB), 26–37 (flash/PSRAM), 43/44 (console)</td></tr>
-  </tbody>
-</table>
-<p>If a stored configuration that is marked active fails the pin checks at a later start (for example
-after a firmware change), the device starts inactive and logs <i>Unsafe peripheral configuration; starting
-inactive</i>. Correct the settings in Maker Settings and activate them again.</p>
-<p>To return a device to the inactive setup state, untick ConfigAktive and save. The settings are kept.</p>
-</only>
-
-<h2 class="chapter">Battery tester section</h2>
-
-<h3>Measurements</h3>
-<p>The <span class="ui">Measurements</span> tab is the dashboard for recorded test runs. All data comes from the
-database on the SD card, so the page also works on the access point without Internet.</p>
-<figure class="tall">
-  <img src="../images/manual/dashboard.png" alt="Measurements dashboard">
-  <figcaption>Measurements dashboard during a running capacity test</figcaption>
+  <img src="../images/manual/dashboard.png" alt="Dashboard">
+  <figcaption>Dashboard with a capacity test of a 280 Ah LiFePO4 cell: two full cycles over almost six days</figcaption>
 </figure>
 <h4>Selecting a test run</h4>
 <ol>
   <li>Optionally restrict the list with <span class="ui">Battery</span>.</li>
-  <li>Choose a run under <span class="ui">Test run</span>. Runs are listed newest first with date, battery, plan and status (or with the custom name given in test-run management).</li>
+  <li>Choose a run under <span class="ui">Test run</span>. Runs are listed newest first with date, battery, plan and status (or with the name given on the Test runs page).</li>
   <li>Click <span class="ui">Load data</span>. <span class="ui">Refresh list</span> re-reads the list of runs, for example after a new test was started.</li>
 </ol>
 <p>The newest run is loaded automatically when the page opens. A running test is refreshed every 15 seconds.</p>
 <h4>What is shown</h4>
 <ul>
-  <li><b>Summary cards:</b> battery (label, manufacturer, serial number, nominal capacity), the latest current, voltage and capacity, and the run status with current step and cycle.</li>
-  <li><b>Voltage &amp; current over time:</b> one colour per segment; voltage as solid line (left axis), current as dashed line (right axis). The time axis shows hours:minutes since the start of the run.</li>
-  <li><b>Capacity over time</b> for every charge or discharge segment, and <b>Capacity per segment</b> as a bar chart (green = charge, red = discharge).</li>
+  <li><b>Summary cards:</b> battery (label, manufacturer, serial number, nominal capacity), the last current, voltage and capacity, and the run status with step and cycle.</li>
+  <li><b>Voltage and current over time:</b> one colour per segment; voltage as solid line (left axis), current as dashed line (right axis). The time axis shows hours:minutes since the start of the run.</li>
+  <li><b>Capacity over time</b> for every charge or discharge segment, and <b>Capacity per segment</b> as a bar chart (green = charge, red = discharge; Z1, Z2 = cycle pass).</li>
   <li><b>Segment timeline:</b> one row per segment with mode, plan step, cycle, the three set-points (SP1–SP3), number of measurements, capacity, start time and duration.</li>
 </ul>
-<p>A <i>segment</i> is a continuous section of a run with one operating mode – for example "charge CC/CV" or
+<p>A <i>segment</i> is a continuous section of a run with one operating mode – for example "charge CV" or
 "wait". To keep the charts fast, at most 1500 points are drawn; the line above the timeline states how many of
 the stored points are shown ("every n-th"). Segment boundaries are always included. Hover over a chart (or tap
 it) to see the exact values.</p>
+<p>The example in the figure is a plan with two cycles of charge – wait – discharge – wait, followed by a
+storage charge: the discharge segments S3 and S7 delivered 290.7 Ah and 291.4 Ah from a cell with a nominal
+capacity of 280 Ah.</p>
 <table>
   <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
   <tbody>
   <tr><td class="k">Running</td><td>The test is still being recorded.</td></tr>
   <tr><td class="k">Completed</td><td>Finished normally (plan complete or cut-off condition reached).</td></tr>
-  <tr><td class="k">Stopped</td><td>Stopped by the user.</td></tr>
+  <tr><td class="k">Stopped</td><td>Stopped or aborted by the user.</td></tr>
   <tr><td class="k">Interrupted</td><td>Ended by a power loss, restart or lost connection.</td></tr>
-  <tr><td class="k">Error</td><td>Ended because of an error (see the debug log for details).</td></tr>
+  <tr><td class="k">Error</td><td>Ended because of an error (for example an invalid internal-resistance result).</td></tr>
   </tbody>
 </table>
 
@@ -138,13 +47,13 @@ it) to see the exact values.</p>
 <p>Here you enter the battery that will be tested next. Its data is stored with every test run, so you always
 know which cell or pack a measurement belongs to.</p>
 <figure>
-  <img src="../images/manual/battery.png" alt="Battery tab">
-  <figcaption>Battery tab</figcaption>
+  <img src="../images/manual/battery.png" alt="Battery page">
+  <figcaption>Battery page</figcaption>
 </figure>
 <table>
   <thead><tr><th>Field</th><th>Description</th></tr></thead>
   <tbody>
-  <tr><td class="k">Label</td><td>Unique name of the battery, for example <i>LFP-50Ah #01</i>. Required for saving to the database.</td></tr>
+  <tr><td class="k">Label</td><td>Unique name of the battery, for example <i>LiFePo4 101</i>. Required for saving to the database.</td></tr>
   <tr><td class="k">Manufacturer, Serial number</td><td>Free text.</td></tr>
   <tr><td class="k">Manufacture date</td><td>Date picker.</td></tr>
   <tr><td class="k">Nominal capacity (Ah)</td><td>Rated capacity; shown in the dashboard for comparison.</td></tr>
@@ -154,21 +63,21 @@ know which cell or pack a measurement belongs to.</p>
 <table>
   <thead><tr><th>Button</th><th>Function</th></tr></thead>
   <tbody>
-  <tr><td class="k">Apply</td><td>Makes the entered battery the current battery (stored on the device). The next test run is recorded with it.</td></tr>
-  <tr><td class="k">Apply and save to database</td><td>Additionally saves the battery in the SD database so it can be selected again later. To rename a saved battery, load it, change <span class="ui">Label</span>, then click this button.</td></tr>
+  <tr><td class="k">Apply</td><td>Makes the entered battery the current battery. The next test run is recorded with it. The selection survives a restart.</td></tr>
+  <tr><td class="k">Apply and save to database</td><td>Additionally saves the battery in the SD database so it can be selected again later. To rename a saved battery, load it, change <span class="ui">Label</span>, then click this button; its test runs stay assigned to it.</td></tr>
   <tr><td class="k">New battery</td><td>Clears the form for a new entry.</td></tr>
-  <tr><td class="k">Delete battery</td><td>Deletes the saved battery shown in the form after confirmation and the login password. Not possible while it is used by recorded runs – delete those runs first in test-run management – or while a recording, plan or DCIR test is active. MariaDB backups are not changed.</td></tr>
-  <tr><td class="k">Load button / Refresh list</td><td>Under <span class="ui">Saved batteries</span>: select a battery and click the button below the list (labelled <span class="ui">Charge</span> in firmware 2.0.0 – it loads the battery and does not start charging) or double-click the entry to load it into the form. <span class="ui">Refresh list</span> re-reads the database.</td></tr>
+  <tr><td class="k">Delete battery</td><td>Deletes the saved battery shown in the form after confirmation. Not possible while it is used by recorded runs – delete those runs on the <span class="ui">Test runs</span> page first – or while a recording, plan or internal-resistance test is active. MariaDB backups are not changed.</td></tr>
+  <tr><td class="k">Load / Refresh list</td><td>Under <span class="ui">Saved batteries</span>: select a battery and click <span class="ui">Load</span> (or double-click the entry) to load it into the form. <span class="ui">Refresh list</span> re-reads the database.</td></tr>
   </tbody>
 </table>
 <p>Empty fields do not overwrite values that are already stored.</p>
 
 <h3>Manual control</h3>
-<p>The <span class="ui">Manual</span> tab gives you direct control of the tester – comparable to the buttons on
+<p>The <span class="ui">Manual</span> page gives you direct control of the tester – comparable to the buttons on
 the tester itself, but with recording.</p>
 <figure>
   <img src="../images/manual/manual.png" alt="Manual control">
-  <figcaption>Manual control with the tester connected and idle</figcaption>
+  <figcaption>Manual control during a CC/CV charge</figcaption>
 </figure>
 <h4>Status</h4>
 <p>Shows the live values from the tester (voltage, current, power, capacity), the operating mode with its code,
@@ -218,7 +127,7 @@ button.</div>
 and continues without Wi-Fi and without an open browser as long as the device is powered.</p>
 <figure>
   <img src="../images/manual/auto.png" alt="Automatic control">
-  <figcaption>Automatic control: running plan, plan table and step editor</figcaption>
+  <figcaption>Automatic control: running plan in step 3 (discharge), plan table and step editor</figcaption>
 </figure>
 <h4>Step types</h4>
 <table>
@@ -240,16 +149,18 @@ and continues without Wi-Fi and without an open browser as long as the device is
 </ol>
 <p>Every change is saved on the device immediately and checked against the limits of the selected tester.
 Saved plans can be loaded again with the <span class="ui">Saved plans</span> list and <span class="ui">Load</span>;
-<span class="ui">↻</span> refreshes the list.</p>
-<h4>Example: capacity test of a LiFePO4 cell</h4>
+<span class="ui">Refresh list</span> re-reads the list.</p>
+<h4>Example: two capacity cycles of a 280 Ah LiFePO4 cell</h4>
+<p>The plan "Two Standard Cycles" shown in the figure:</p>
 <table>
   <thead><tr><th>#</th><th>Mode</th><th>Values</th><th>Purpose</th></tr></thead>
   <tbody>
-  <tr><td>1</td><td>C-CV</td><td>5.00 A · 3.65 V · 0.50 A</td><td>Charge fully</td></tr>
+  <tr><td>1</td><td>C-CV</td><td>5.00 A · 3.60 V · 1.00 A</td><td>Charge fully</td></tr>
   <tr><td>2</td><td>Wait</td><td>30 min</td><td>Let the cell settle</td></tr>
-  <tr><td>3</td><td>D-CC</td><td>20.00 A · 2.50 V · 0 (no time limit)</td><td>Measure the capacity</td></tr>
+  <tr><td>3</td><td>D-CC</td><td>20.00 A · 2.55 V · 0 (no time limit)</td><td>Measure the capacity</td></tr>
   <tr><td>4</td><td>Wait</td><td>30 min</td><td>Let the cell recover</td></tr>
-  <tr><td>5</td><td>C-CV</td><td>5.00 A · 3.40 V · 0.50 A</td><td>Charge to a storage level</td></tr>
+  <tr><td>5</td><td>Cycle</td><td>2 passes</td><td>Repeat steps 1–4 once more</td></tr>
+  <tr><td>6</td><td>C-CV</td><td>5.00 A · 3.35 V · 1.00 A</td><td>Charge to a storage level</td></tr>
   </tbody>
 </table>
 <p class="small muted">Example values only – use the values from your cell's data sheet.</p>
@@ -257,7 +168,7 @@ Saved plans can be loaded again with the <span class="ui">Saved plans</span> lis
 <p>Connect the tester, check the current battery and click <span class="ui">Start plan</span>. The
 <span class="ui">Plan sequence</span> card shows the plan name, current step, cycle, time in the step, status
 message, battery, tester mode, live values and the number of recorded measurements. The active step is
-highlighted green in the table.</p>
+highlighted in the table.</p>
 <ul>
   <li><span class="ui">Abort</span> stops the plan and the tester after confirmation.</li>
   <li><span class="ui">Reset status</span> returns a completed, aborted or interrupted plan to "Ready" so it can be started again.</li>
@@ -267,7 +178,7 @@ It is marked <i>Interrupted</i>. Check the battery, then click <span class="ui">
 again if required.</div>
 
 <h3>Internal resistance (DCIR)</h3>
-<p>This tab measures the DC internal resistance of a battery with a load pulse. The battery rests without load,
+<p>This page measures the DC internal resistance of a battery with a load pulse. The battery rests without load,
 then a defined discharge current is switched on. From the voltage drop the resistance is calculated three
 times – by default 1, 5 and 10 seconds after switching on:</p>
 <p style="text-align:center"><b>R = (U<sub>1</sub> − U<sub>2</sub>) / I<sub>2</sub></b></p>
@@ -276,7 +187,7 @@ voltage and the measured current at the sampling time. Short times mainly reflec
 (contacts, electrolyte); longer times include polarisation effects.</p>
 <figure class="tall">
   <img src="../images/manual/resistance.png" alt="Internal resistance">
-  <figcaption>Internal resistance: parameters, sequence and results of a completed test</figcaption>
+  <figcaption>Internal resistance: parameters, sequence and results of a completed test (example values)</figcaption>
 </figure>
 <h4>Preparation methods</h4>
 <ul>
@@ -292,26 +203,27 @@ voltage and the measured current at the sampling time. Short times mainly reflec
   <tr><td class="k">Charge current / voltage / cutoff current</td><td>Full charge before the measurement</td><td>0.5 A / 3.45 V / 0.1 A</td></tr>
   <tr><td class="k">Preparation discharge current (A)</td><td>Current used to reach the target SOC</td><td>0.5</td></tr>
   <tr><td class="k">Max. charge / preparation time (s)</td><td>Time-outs for both phases</td><td>86400</td></tr>
-  <tr><td colspan="3"><b>Rest and load pulse</b></td></tr>
+  <tr><td colspan="3"><b>Rest period and load pulse</b></td></tr>
   <tr><td class="k">Prepared / target SOC (%)</td><td>Target state of charge (automatic) or information (prepared)</td><td>50</td></tr>
-  <tr><td class="k">Rest time (s)</td><td>Rest without load before the pulse</td><td>60</td></tr>
+  <tr><td class="k">Rest duration (s)</td><td>Rest without load before the pulse</td><td>60</td></tr>
   <tr><td class="k">U1 window at end of rest (s)</td><td>Averaging window for U<sub>1</sub></td><td>3</td></tr>
-  <tr><td class="k">Max. idle current (A)</td><td>Current that still counts as "no load"</td><td>0.02</td></tr>
-  <tr><td class="k">Pulse current (A) / duration (s)</td><td>Load pulse</td><td>0.5 A / 12 s</td></tr>
-  <tr><td class="k">Sample times R1 / R2 / R3 (s)</td><td>Times of the three results after switching on</td><td>1 / 5 / 10</td></tr>
+  <tr><td class="k">Maximum idle current (A)</td><td>Current that still counts as "no load"</td><td>0.02</td></tr>
+  <tr><td class="k">Load-pulse current (A) / duration (s)</td><td>Load pulse</td><td>0.5 A / 12 s</td></tr>
+  <tr><td class="k">R1 / R2 / R3 sample time (s)</td><td>Times of the three results after switching on</td><td>1 / 5 / 10</td></tr>
   <tr><td colspan="3"><b>Protection limits and measurement quality</b></td></tr>
   <tr><td class="k">Minimum / cutoff voltage (V)</td><td>Test stops below this voltage</td><td>2.5</td></tr>
   <tr><td class="k">Maximum battery voltage (V)</td><td>Test stops above this voltage</td><td>3.6</td></tr>
   <tr><td class="k">Maximum power (W)</td><td>Upper limit for current × max. voltage</td><td>50</td></tr>
-  <tr><td class="k">Max. UART gap (s)</td><td>Longest permitted interval between tester messages</td><td>3</td></tr>
-  <tr><td class="k">Max. sample delay (s)</td><td>Timing tolerance of the samples</td><td>1.5</td></tr>
-  <tr><td class="k">Min. voltage drop (V)</td><td>Smaller drops are rejected as not credible</td><td>0.001</td></tr>
+  <tr><td class="k">Maximum UART sampling gap (s)</td><td>Longest permitted interval between tester messages</td><td>3</td></tr>
+  <tr><td class="k">Maximum sample delay (s)</td><td>Timing tolerance of the samples</td><td>1.5</td></tr>
+  <tr><td class="k">Minimum voltage drop (V)</td><td>Smaller drops are rejected as not credible</td><td>0.001</td></tr>
   </tbody>
 </table>
 <p>Consistency rules: sample times must increase; the pulse must last at least as long as the last sample
 time plus the timing tolerance; the rest time must be at least the U1 window; cut-off and charge voltage must be
 below the maximum voltage; and current × maximum voltage must not exceed the maximum power. In addition, all
-values must be within the limits of the selected tester.</p>
+values must be within the limits of the selected tester. The parameters are kept on the device and survive a
+restart.</p>
 <h4>Running the measurement</h4>
 <ol class="steps">
   <li>Connect the battery with four-wire sensing (separate sense leads) – otherwise the cable resistance is included in the result.</li>
@@ -325,8 +237,60 @@ U<sub>2</sub>, I<sub>2</sub>, the resistance in mΩ and the time stamp. Late or 
 voltage drops or missing current produce an "invalid" result instead of a wrong number. <i>Onset sampling gap</i>
 shows the uncertainty of the switch-on moment caused by the interval between tester messages – this mainly
 limits the accuracy of the 1-second value.</p>
-<p>Every DCIR test is stored as a normal test run (raw curve in Measurements) plus structured results.
-<span class="ui">Measurements saved on SD</span> lists the last 20 DCIR tests. Temperature is not measured and is
-reported as unknown.</p>
+<p>Every DCIR test is stored as a normal test run (raw curve on the dashboard) plus structured results.
+<span class="ui">Measurements saved on SD</span> lists the last 20 DCIR tests; expand an entry to see its results
+and error messages. Temperature is not measured and is reported as unknown.</p>
 <div class="note"><b>Note</b>During a DCIR test all other starts, connect/disconnect and battery changes are
 blocked. Stop and Abort always remain available. A DCIR test is never resumed after a restart.</div>
+
+<h3>Test runs</h3>
+<p>The <span class="ui">Test runs</span> page manages the recorded runs in the SD database. Unlike the dashboard,
+which lists the newest 300 runs, it covers the whole database, 50 runs per page, newest first.</p>
+<figure>
+  <img src="../images/manual/test-runs.png" alt="Test runs">
+  <figcaption>Test run management</figcaption>
+</figure>
+<ul>
+  <li><b>Filters:</b> search text (name, battery, plan, date, status or run ID), battery, status and a date range. Click <span class="ui">Apply filters</span>; <span class="ui">Reset filters</span> shows all runs again.</li>
+  <li><b>Rename:</b> select one run and click <span class="ui">Rename</span>. Names have up to 100 characters; an empty name restores the default name (date · battery · plan · status). The name is also shown on the dashboard.</li>
+  <li><b>Delete:</b> select one run and click <span class="ui">Delete</span>, then confirm. The run is removed with all its measurements, segments and internal-resistance results. Batteries and plans remain.</li>
+</ul>
+<p>Running runs are protected and cannot be renamed or deleted. Names and deletions affect only the SD
+database: existing MariaDB backups are not changed, and custom names are not transferred to MariaDB.</p>
+<div class="caution"><b>Caution</b>Deleting cannot be undone. Back up the database (download
+<code>ebc_a20.db</code> on the <span class="ui">Files</span> page) or complete the MariaDB backup before deleting
+important runs.</div>
+
+<h3>Bridge log (PC dongle bridge)</h3>
+<p>To control the tester with the manufacturer's PC software through EBCTester, switch on
+<span class="ui">PC dongle bridge</span> in <span class="ui">Settings → EBC tester</span> (advanced setting) and
+restart. EBCTester then forwards all bytes unchanged between the PC dongle (UART2) and the tester (UART1). It sends
+no commands of its own and records nothing. The pages Battery, Manual, Automatic and Internal resistance are
+replaced by the <span class="ui">Bridge log</span> page:</p>
+<ul>
+  <li>the forwarded bytes per direction with time stamps, decoded status frames and commands and their checksum results,</li>
+  <li>the UART settings and counters for parity, framing, overflow and break errors,</li>
+  <li>diagnostics: the idle level of both RX pins, <span class="ui">Send connect to tester</span> (checks UART1 – the tester should answer with status frames) and <span class="ui">Send test text to PC</span> (writes <code>EBCTester UART2 test</code> to the dongle; open its COM port in a terminal at 9600 baud, 8 data bits, odd parity, 1 stop bit).</li>
+</ul>
+<p>The log can be paused, cleared and downloaded as a TSV file; it is kept in memory only. Do not use the
+diagnostic buttons while the PC software controls the tester. End the PC test before switching the bridge off
+and restarting.</p>
+
+<only maker>
+<h2 class="chapter">Hardware page</h2>
+<p>On a maker device, <span class="ui">Administration → Hardware</span> lists every hardware setting. They are not
+shown on the Settings page. Changes take effect after <span class="ui">Save and restart</span>.</p>
+<table>
+  <thead><tr><th>Group</th><th>Settings (defaults = original board)</th></tr></thead>
+  <tbody>
+  <tr><td class="k">EBC tester</td><td>Tester UART1 TX / RX GPIO (10 / 11), Tester UART1 baud rate (9600), Dongle UART2 TX / RX GPIO (9 / 8, -1 = no dongle), Dongle UART2 baud rate (9600). The tester UART is required; the dongle UART only when the PC dongle bridge is on.</td></tr>
+  <tr><td class="k">Storage</td><td>SD card bus (none, sdmmc4, sdmmc1, spi), SD bus clock (kHz), card detect GPIO (-1 = none) and polarity, internal pull-ups, SDMMC CLK/CMD/D0–D3 or SPI MISO/MOSI/CLK/CS GPIOs.</td></tr>
+  <tr><td class="k">Status LED</td><td>LED type (ws2812, sk6812, gpio), LED GPIO (48, -1 = no LED), plain LED active low.</td></tr>
+  <tr><td class="k">I²C bus</td><td>SDA / SCL GPIO (15 / 16), internal pull-ups.</td></tr>
+  <tr><td class="k">Real-time clock</td><td>RTC chip fitted.</td></tr>
+  </tbody>
+</table>
+<p>The checks made when the configuration is activated are described in
+<a href="#ref:Entering and activating the hardware">Entering and activating the hardware</a>. The same mechanism is
+described for developers in the <i>ESP32 Engine Programming Manual</i>, chapter "Maker mode".</p>
+</only>

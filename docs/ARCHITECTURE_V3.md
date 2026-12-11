@@ -57,9 +57,8 @@ tasks), `ebc_model`, `battery_database` (SQLite on the SD card),
 
 ## Maker mode
 
-The engine's maker mode replaces the Maker Settings of version 2. It is off
-until `CONFIG_ENG_MAKER_MODE=y` is added to `sdkconfig.defaults`. Then
-GPIO 47 decides on the first start: driven high = original board (factory,
+The engine's maker mode replaces the Maker Settings of version 2. It is
+enabled in `sdkconfig.defaults` (`CONFIG_ENG_MAKER_MODE=y`). GPIO 47 decides on the first start: driven high = original board (factory,
 board values), otherwise maker mode. In the maker mode nothing uses a GPIO
 (no UARTs, SD card, LEDs, RTC, Wi-Fi station, time server or update check)
 until the pins are entered on **Administration → Hardware** and

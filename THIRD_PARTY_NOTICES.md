@@ -11,15 +11,15 @@ This does not relicense any upstream software.
 
 | Dependency | Provenance | Unmodified license / attribution |
 | --- | --- | --- |
-| Bootstrap 5.3.3 | https://github.com/twbs/bootstrap/tree/v5.3.3, supplied by ota-suite | [MIT](external/ota-suite/components/web_interface/assets/BOOTSTRAP-LICENSE), Copyright 2011-2024 The Bootstrap Authors |
 | Chart.js 4.4.9 | https://github.com/chartjs/Chart.js/tree/v4.4.9 | [MIT](components/battery_dashboard/assets/CHARTJS-LICENSE.md), Copyright 2014-2024 Chart.js Contributors; bundle header additionally credits 2025 contributors |
 | @kurkle/color 0.3.2 | https://github.com/kurkle/color/tree/v0.3.2, included in Chart.js | [MIT](components/battery_dashboard/assets/KURKLE-COLOR-LICENSE.md), Copyright 2018-2021 Jukka Kurkela; bundle header additionally credits 2023 |
 | SQLite 3.53.4 | https://sqlite.org/2026/sqlite-amalgamation-3530400.zip | Public domain, https://sqlite.org/copyright.html; original SQLite source notices remain in the downloaded archive |
 | espressif/cjson 1.7.19~2 | https://components.espressif.com/components/espressif/cjson | [MIT](third_party/licenses/cjson/LICENSE), Dave Gamble and cJSON contributors |
-| espressif/led_strip 3.1.0~1 | https://components.espressif.com/components/espressif/led_strip | [Apache-2.0](third_party/licenses/led_strip/LICENSE), original Espressif source headers remain in managed_components |
+| espressif/mqtt 1.1.0 | https://components.espressif.com/components/espressif/mqtt | Apache-2.0, original Espressif source headers remain in managed_components; license snapshot still to be added to third_party/licenses |
+| joltwallet/littlefs 1.23.4 | https://components.espressif.com/components/joltwallet/littlefs, used by ESP32 Engine (eng_storage) | MIT (esp_littlefs, Brian Pugh) and BSD-3-Clause (littlefs, Arm Limited and contributors); license snapshot still to be added to third_party/licenses |
 | espressif/mdns 1.15.1 | https://components.espressif.com/components/espressif/mdns | [Apache-2.0](third_party/licenses/mdns/LICENSE), original Espressif source headers remain in managed_components |
 
-Bootstrap and Chart.js bundles and their existing license files are not
+The Chart.js bundle and its existing license files are not
 modified by the project's Apache licensing. The missing kurkle license text
 is included separately, not substituted for Chart.js's license.
 The original SQLite adapters in this repository use Apache-2.0; this does
@@ -75,25 +75,18 @@ toolchain, SDK or dependencies. The reference build map and
 
 ## Redistributing source or firmware
 
-- Keep this project's `LICENSE` and `NOTICE`, and the package-level equivalents
-  for OTA Suite and SD Card Manager.
-- Include this document, the `third_party/licenses` directory, the Bootstrap,
-  Chart.js and kurkle license texts, and the packages' third-party notices.
+- Keep this project's `LICENSE` and `NOTICE`, and those of ESP32 Engine.
+- Include this document, the `third_party/licenses` directory, and the
+  Chart.js and kurkle license texts.
   Deliver these as accompanying documentation even for a binary-only release.
   A link in a README alone does not replace required delivered license texts.
 - Preserve MIT copyright/permission notices and BSD notices/conditions/disclaimers.
   Retain any upstream `NOTICE` applicable to newly included Apache components.
 - Mark modified Apache-covered files and retain relevant copyright,
   attribution, patent and trademark notices. Do not imply upstream endorsement.
-- A raw `.bin` does not contain all these documents. EBCTester's enabled
-  publication target copies accompanying materials to
-  `licenses/EBCTester-<version>/` before publishing the image and manifest.
-  Distribute that complete directory with the firmware. The standalone OTA
-  Suite publisher only copies images/manifest; its consumers must supply
-  their own application's legal distribution materials.
+- A raw `.bin` does not contain these documents. Distribute them together
+  with the firmware (for example as a release asset).
 - Managed and SDK source are obtained from their upstream distributions;
   their original notices must remain with any source copies you redistribute.
 
-The reusable project packages use Apache-2.0 too:
-[OTA Suite notices](external/ota-suite/THIRD_PARTY_NOTICES.md) and
-[SD Card Manager notices](external/sd-card-manager/THIRD_PARTY_NOTICES.md).
+ESP32 Engine (`external/esp32-engine`) is Apache-2.0 too; see its LICENSE.
