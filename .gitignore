@@ -106,3 +106,6 @@ dist/
 
 # Local build number state (esp32-engine/tools/auto_version.cmake)
 .eng_build_state
+
+# Files Claude writes for the user (not part of the project)
+Claude outputs/

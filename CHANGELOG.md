@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+## [3.0.9] - 2026-12-11
+
 - Maker mode enabled in the release build (`CONFIG_ENG_MAKER_MODE=y`):
   GPIO 47 selects factory or maker on the first start; maker devices enter
   their pins on Administration → Hardware.

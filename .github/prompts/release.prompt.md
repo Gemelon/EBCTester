@@ -57,7 +57,7 @@ in English.
 Run the commands in the ESP-IDF environment: in PowerShell first
 `C:\esp\v6.0.1\esp-idf\export.ps1` (or the ESP-IDF terminal of VS Code).
 
-- `python external/esp32-engine/tools/check_i18n.py --project .`: no
+- `python external/esp32-engine/tools/check_i18n.py --project . --catalog main/i18n/ebct_de.json --catalog components/ha_mqtt/i18n/mqtt_de.json --catalog components/mariadb_sync/i18n/mariadb_de.json --catalog components/test_control/i18n/tester_de.json`: no
   missing German texts.
 - `idf.py build` with the submodule engine, not an engine working copy:
   run it in a shell without `ESP32_ENGINE_DIR` (PowerShell:

@@ -53,7 +53,7 @@ Run the commands in the ESP-IDF environment: in PowerShell first
 Run the checks that the changes touch:
 
 - Visible texts, `web/`, `i18n/` or C/C++ files with UI texts →
-  `python external/esp32-engine/tools/check_i18n.py --project .`
+  `python external/esp32-engine/tools/check_i18n.py --project . --catalog main/i18n/ebct_de.json --catalog components/ha_mqtt/i18n/mqtt_de.json --catalog components/mariadb_sync/i18n/mariadb_de.json --catalog components/test_control/i18n/tester_de.json`
   (no missing German texts).
 - Any C/C++, Kconfig, CMake, `sdkconfig.defaults`, web asset or submodule
   change → `idf.py build`; it must finish without warnings.
