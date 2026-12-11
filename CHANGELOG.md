@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+## [3.0.12] - 2026-12-11
+
+- Connectionn dialog
 ## [3.0.9] - 2026-12-11
 
 - Maker mode enabled in the release build (`CONFIG_ENG_MAKER_MODE=y`):

@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-set(PROJECT_VER "3.0.9")
+set(PROJECT_VER "3.0.12")
 
 # Update generation (ESP32 Engine, eng_ota README "Update generations"):
 # raise it when a version changes the partition table or the bootloader.
