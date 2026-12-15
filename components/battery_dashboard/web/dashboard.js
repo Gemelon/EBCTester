@@ -306,9 +306,10 @@ Engine.onPage('dashboard', (root) => {
   runSelect.addEventListener('change', () => { button('load').disabled = !runSelect.value; });
   button('load').addEventListener('click', () => loadRun(runSelect.value));
   button('refresh').addEventListener('click', () => refreshCatalog());
-  /* Sent by the test run page after a rename or delete. */
+  /* Sent by the test run page after a rename or (multi-)delete. */
   window.addEventListener('ebct-runs-changed', async (event) => {
-    if (event.detail.action === 'delete' && event.detail.id === currentRunId) {
+    const ids = event.detail.ids || [event.detail.id];
+    if (event.detail.action === 'delete' && ids.includes(currentRunId)) {
       clearTimeout(refreshTimer);
       currentRunId = '';
       destroyCharts();

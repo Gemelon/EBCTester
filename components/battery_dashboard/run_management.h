@@ -33,4 +33,12 @@ int list(sqlite3 *db, const Filter &filter, Catalog &catalog);
 /* PROTECTED means the run is active; SQLITE_NOTFOUND means it was removed. */
 int change(sqlite3 *db, const std::string &id, const std::string *name,
            const std::string &active_id);
+/* Number of measurements of a run (for the delete progress). */
+int count_measurements(sqlite3 *db, const std::string &id, sqlite3_int64 &count);
+/* Deletes at most `limit` measurements of a run in one short transaction, so
+ * a large run can be removed in chunks without blocking the SD card for
+ * minutes. `deleted` receives the number of removed rows. Same results as
+ * change(). */
+int delete_measurements(sqlite3 *db, const std::string &id, const std::string &active_id,
+                        int limit, int &deleted);
 }

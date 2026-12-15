@@ -168,4 +168,51 @@ int change(sqlite3 *db, const std::string &id, const std::string *name, const st
     if (result != SQLITE_OK) sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
     return result;
 }
+
+int count_measurements(sqlite3 *db, const std::string &id, sqlite3_int64 &count)
+{
+    count = 0;
+    sqlite3_stmt *stmt = nullptr;
+    int result = sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM ebc_measurement WHERE run_id=?1;", -1, &stmt, nullptr);
+    if (result == SQLITE_OK) result = sqlite3_bind_text(stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(stmt);
+        if (result == SQLITE_ROW) { count = sqlite3_column_int64(stmt, 0); result = SQLITE_OK; }
+    }
+    sqlite3_finalize(stmt);
+    return result;
+}
+
+int delete_measurements(sqlite3 *db, const std::string &id, const std::string &active_id,
+                        int limit, int &deleted)
+{
+    deleted = 0;
+    if (!active_id.empty() && id == active_id) return PROTECTED;
+    int result = sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+    if (result != SQLITE_OK) return result;
+    sqlite3_stmt *stmt = nullptr;
+    result = sqlite3_prepare_v2(db, "SELECT status FROM ebc_test_run WHERE run_id=?1;", -1, &stmt, nullptr);
+    if (result == SQLITE_OK) result = sqlite3_bind_text(stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(stmt);
+        if (result == SQLITE_DONE) result = SQLITE_NOTFOUND;
+        else if (result == SQLITE_ROW) result = text(stmt, 0) == "RUNNING" ? PROTECTED : SQLITE_OK;
+    }
+    sqlite3_finalize(stmt);
+    if (result == SQLITE_OK) {
+        result = sqlite3_prepare_v2(db,
+            "DELETE FROM ebc_measurement WHERE measurement_id IN "
+            "(SELECT measurement_id FROM ebc_measurement WHERE run_id=?1 LIMIT ?2);", -1, &stmt, nullptr);
+        if (result == SQLITE_OK) result = sqlite3_bind_text(stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+        if (result == SQLITE_OK) result = sqlite3_bind_int(stmt, 2, limit);
+        if (result == SQLITE_OK) {
+            result = sqlite3_step(stmt);
+            if (result == SQLITE_DONE) { deleted = sqlite3_changes(db); result = SQLITE_OK; }
+        }
+        sqlite3_finalize(stmt);
+    }
+    if (result == SQLITE_OK) result = sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (result != SQLITE_OK) { sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr); deleted = 0; }
+    return result;
+}
 }

@@ -24,7 +24,7 @@ English.
 
 - Never commit changes inside `external/esp32-engine` from here. Engine
   changes are committed and pushed in the engine repository
-  (`D:\Projekte\Projekte_2026\ESP32-Engine\ESP32-Engine`, its own `/commit`).
+  (`D:\Projekte\Projekte_2027\ESP32-Engine\ESP32-Engine`, its own `/commit`).
 - A changed `external/esp32-engine` pointer is only committed when I updated
   the engine on purpose. Before that, check that the submodule commit exists
   on the engine's remote (`git -C external/esp32-engine branch -r --contains HEAD`).

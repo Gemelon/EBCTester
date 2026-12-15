@@ -5,6 +5,14 @@
 
 ## Unreleased
 
+## [3.0.14] - 2026-12-15
+
+- Test run management: select several test runs (checkboxes, select all on
+  the page) and delete them in one go; rename still needs exactly one run.
+- Test runs are now deleted in the background in small chunks with a
+  progress display. Before, deleting a large run blocked the SD card and the
+  whole web UI for many minutes (looked like a crash).
+
 ## [3.0.12] - 2026-12-11
 
 - Connectionn dialog

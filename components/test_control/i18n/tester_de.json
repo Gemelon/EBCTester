@@ -595,5 +595,17 @@
   "The database is being checked. Please wait until the check has finished.": "Die Datenbank wird geprüft. Bitte bis zum Ende der Prüfung warten.",
   "A test or recording is running. Check the database after it has finished.": "Ein Test oder eine Aufzeichnung läuft. Bitte die Datenbank danach prüfen.",
   "A firmware update is running.": "Ein Firmware-Update läuft.",
-  "The SD database is being checked. Update after the check has finished.": "Die SD-Datenbank wird geprüft. Bitte nach Ende der Prüfung aktualisieren."
+  "The SD database is being checked. Update after the check has finished.": "Die SD-Datenbank wird geprüft. Bitte nach Ende der Prüfung aktualisieren.",
+  "Select all test runs on this page": "Alle Testläufe dieser Seite auswählen",
+  "{p0} test runs selected": "{p0} Testläufe ausgewählt",
+  "Delete {p0} test runs and all their measurements and results from the SD card? This cannot be undone. Existing MariaDB backups remain unchanged.": "{p0} Testläufe mit allen Messwerten und Ergebnissen von der SD-Karte löschen? Dies kann nicht rückgängig gemacht werden. Vorhandene MariaDB-Sicherungen bleiben unverändert.",
+  "{p0} test runs deleted from the SD card. Existing MariaDB backups are unchanged.": "{p0} Testläufe von der SD-Karte gelöscht. Vorhandene MariaDB-Sicherungen bleiben unverändert.",
+  "Select one or more test runs. Rename works with exactly one.": "Einen oder mehrere Testläufe auswählen. Umbenennen geht nur mit genau einem.",
+  "Deleting test run {p0} of {p1} ({p2} %) … Large test runs take a while. Other pages stay usable.": "Lösche Testlauf {p0} von {p1} ({p2} %) … Große Testläufe brauchen eine Weile. Die anderen Seiten bleiben bedienbar.",
+  "{p0} of {p1} test runs deleted. Stopped: {p2}": "{p0} von {p1} Testläufen gelöscht. Abgebrochen: {p2}",
+  "{p0} test runs deleted. {p1} running test runs were skipped.": "{p0} Testläufe gelöscht. {p1} laufende Testläufe wurden übersprungen.",
+  "Deletion started.": "Löschen gestartet.",
+  "Too many test runs selected. Delete at most 500 at once.": "Zu viele Testläufe ausgewählt. Höchstens 500 auf einmal löschen.",
+  "Another deletion is still running. Please wait until it has finished.": "Es läuft noch ein anderer Löschvorgang. Bitte warten, bis er fertig ist.",
+  "Not enough memory to start the deletion.": "Nicht genug Speicher, um das Löschen zu starten."
 }

@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = "Continue"
 $Project = Split-Path -Parent $PSScriptRoot
 $Engine = $env:ESP32_ENGINE_DIR
-if (-not $Engine) { $Engine = "D:\Projekte\Projekte_2026\ESP32-Engine\ESP32-Engine" }
+if (-not $Engine) { $Engine = "D:\Projekte\Projekte_2027\ESP32-Engine\ESP32-Engine" }
 $IdfExport = "C:\esp\v6.0.1\esp-idf\export.ps1"
 $WebFlasher = "https://gemelon.github.io/EBCTester/"
 $Actions = "https://github.com/Gemelon/EBCTester/actions"
